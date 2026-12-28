@@ -1,9 +1,11 @@
 import 'package:flutter/material.dart';
 import 'package:trusttunnel/common/extensions/context_extensions.dart';
+import 'package:trusttunnel/common/theme/appearance_preferences.dart';
 import 'package:trusttunnel/widgets/aero/aero_widgets.dart';
 import 'package:trusttunnel/widgets/buttons/custom_icon_button.dart';
 import 'package:trusttunnel/widgets/citypop/city_style.dart';
 import 'package:trusttunnel/widgets/custom_icon.dart';
+import 'package:trusttunnel/widgets/scenes/plate_style.dart';
 import 'package:trusttunnel/widgets/y2k/y2k_widgets.dart';
 
 const _toolbarHeight = 64.0;
@@ -46,6 +48,7 @@ class CustomAppBar extends StatelessWidget implements PreferredSizeWidget {
     final y2k = context.isY2k;
     final aero = context.isAero;
     final city = context.isCityPop;
+    final cozyBg = AppearancePreferences.hasCozyBackground;
     final backButton = showBackButton ? _getBackButtonByType(context, leadingIconType!) : null;
     final body = AppBar(
       centerTitle: centerTitle ?? !showBackButton,
@@ -59,7 +62,7 @@ class CustomAppBar extends StatelessWidget implements PreferredSizeWidget {
             ? CityAppBarTitle(title)
             : Text(title),
       ),
-      backgroundColor: y2k || aero || city ? Colors.transparent : context.colors.background,
+      backgroundColor: y2k || aero || city || cozyBg || context.isPlate ? Colors.transparent : context.colors.background,
       bottom: bottom != null
           ? PreferredSize(
               preferredSize: Size.fromHeight(bottomHeight),

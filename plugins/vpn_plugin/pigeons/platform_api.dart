@@ -78,6 +78,22 @@ abstract class IVpnManager {
   @TaskQueue(type: TaskQueueType.serialBackgroundThread)
   void start({required String config});
 
+  /// Starts a two-hop VPN chain: [firstConfig] runs without a TUN and exposes
+  /// an internal loopback SOCKS5 proxy; [config] holds the TUN and reaches its
+  /// server through that proxy. Neither config contains the loopback proxy
+  /// sections (`[listener.socks]` / `[outbound_socks5]`): the platform adds
+  /// them with a fresh random port and credentials on every start.
+  ///
+  /// [firstHopAddresses] lists any extra numeric IPs of the first hop (e.g.
+  /// resolved from its hostname before starting) so desktop routes keep them
+  /// outside the second hop's TUN.
+  @TaskQueue(type: TaskQueueType.serialBackgroundThread)
+  void startChain({
+    required String firstConfig,
+    required String config,
+    required List<String> firstHopAddresses,
+  });
+
   /// {@template i_vpn_manager_stop}
   /// Stops the VPN engine.
   ///
@@ -139,6 +155,25 @@ abstract class IVpnManager {
   /// {@endtemplate}
   @TaskQueue(type: TaskQueueType.serialBackgroundThread)
   void clearLogs();
+
+  /// Returns the active loopback SOCKS5 proxy exposed by the engine for
+  /// app-internal HTTP requests, or `null` when unavailable.
+  AppProxyInfo? getAppProxyInfo();
+}
+
+/// Loopback authenticated SOCKS5 listener for app-internal requests while VPN is active.
+class AppProxyInfo {
+  final String host;
+  final int port;
+  final String username;
+  final String password;
+
+  const AppProxyInfo({
+    required this.host,
+    required this.port,
+    required this.username,
+    required this.password,
+  });
 }
 
 /// {@template vpn_manager_state}

@@ -1,0 +1,18 @@
+import '../secret_column.dart';
+import '../string_list_column.dart';
+import 'servers_table.drift';
+
+-- Home server (P2P) settings linked 1-to-1 with a row in servers.
+-- key and last_address are encrypted with SecretColumn like server passwords.
+CREATE TABLE IF NOT EXISTS server_p2p(
+  server_id INTEGER PRIMARY KEY NOT NULL,
+  "key" TEXT NOT NULL MAPPED BY `const SecretColumn()`,
+  services TEXT NOT NULL DEFAULT '' MAPPED BY `const StringListColumn()`,
+  mask BOOLEAN NOT NULL DEFAULT true,
+  known TEXT NOT NULL DEFAULT '' MAPPED BY `const StringListColumn()`,
+  last_address TEXT NOT NULL DEFAULT '' MAPPED BY `const SecretColumn()`,
+  last_seen TEXT NULL,
+  remember BOOLEAN NOT NULL DEFAULT true,
+  knock_first BOOLEAN NOT NULL DEFAULT true,
+  FOREIGN KEY (server_id) REFERENCES servers(id) ON DELETE CASCADE
+) AS ServerP2pRow;

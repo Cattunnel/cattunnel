@@ -1,6 +1,7 @@
 package com.adguard.trusttunnel
 
 import android.content.Intent
+import android.os.Bundle
 import android.view.WindowManager
 import io.flutter.embedding.android.FlutterFragmentActivity
 import io.flutter.embedding.engine.FlutterEngine
@@ -30,9 +31,28 @@ class CatTunnelActivity : FlutterFragmentActivity() {
 
     private var launchedFromTile = false
     private var tileLaunchChannel: MethodChannel? = null
+    private var initialDeepLink: String? = null
+    private var deepLinksChannel: MethodChannel? = null
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        // Capture and strip any incoming link before super.onCreate so third-party
+        // plugins (such as com.llfbandit.app_links) never log raw tt:// URIs with
+        // embedded credentials to logcat.
+        captureInitialDeepLink()
+        super.onCreate(savedInstanceState)
+    }
 
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
+
+        deepLinksChannel = MethodChannel(flutterEngine.dartExecutor.binaryMessenger, DEEP_LINKS_CHANNEL).apply {
+            setMethodCallHandler { call, result ->
+                when (call.method) {
+                    "getInitialLink" -> result.success(initialDeepLink)
+                    else -> result.notImplemented()
+                }
+            }
+        }
 
         launchedFromTile = consumeTileExtra(intent)
         tileLaunchChannel = MethodChannel(flutterEngine.dartExecutor.binaryMessenger, TILE_LAUNCH_CHANNEL).apply {
@@ -94,16 +114,60 @@ class CatTunnelActivity : FlutterFragmentActivity() {
     }
 
     override fun cleanUpFlutterEngine(flutterEngine: FlutterEngine) {
+        deepLinksChannel?.setMethodCallHandler(null)
+        deepLinksChannel = null
         if (liveTileLaunchChannel === tileLaunchChannel) liveTileLaunchChannel = null
         super.cleanUpFlutterEngine(flutterEngine)
     }
 
     override fun onNewIntent(intent: Intent) {
-        super.onNewIntent(intent)
+        val incomingLink = extractViewLink(intent)
+        val safeIntent = if (intent.data != null || intent.clipData != null) stripDeepLink(intent) else intent
+        setIntent(safeIntent)
+        super.onNewIntent(safeIntent)
 
-        if (consumeTileExtra(intent)) {
+        if (incomingLink != null) {
+            val channel = deepLinksChannel
+            if (channel != null) {
+                channel.invokeMethod("onLink", incomingLink)
+            } else {
+                initialDeepLink = incomingLink
+            }
+        }
+
+        if (consumeTileExtra(safeIntent)) {
             tileLaunchChannel?.invokeMethod("launchedFromTile", null)
         }
+    }
+
+    private fun captureInitialDeepLink() {
+        val current = intent ?: return
+        val link = extractViewLink(current)
+        if (link != null && initialDeepLink == null) {
+            initialDeepLink = link
+        }
+        if (current.data != null || current.clipData != null) {
+            setIntent(stripDeepLink(current))
+        }
+    }
+
+    private fun extractViewLink(intent: Intent?): String? {
+        if (intent == null) return null
+        if ((intent.flags and Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY) != 0) return null
+        val action = intent.action
+        if (action == Intent.ACTION_SEND ||
+            action == Intent.ACTION_SEND_MULTIPLE ||
+            action == Intent.ACTION_SENDTO
+        ) {
+            return null
+        }
+        val raw = intent.dataString
+        return if (raw.isNullOrEmpty()) null else raw
+    }
+
+    private fun stripDeepLink(source: Intent): Intent = Intent(source).apply {
+        data = null
+        clipData = null
     }
 
     /**
@@ -124,6 +188,7 @@ class CatTunnelActivity : FlutterFragmentActivity() {
 
     companion object {
         const val EXTRA_FROM_TILE = "cattunnel.from_tile"
+        private const val DEEP_LINKS_CHANNEL = "cattunnel/deep_links"
         private const val TILE_LAUNCH_CHANNEL = "cattunnel/tile_launch"
         private const val SECURE_SCREEN_CHANNEL = "cattunnel/secure_screen"
 

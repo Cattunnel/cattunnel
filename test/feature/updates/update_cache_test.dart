@@ -6,7 +6,7 @@ import 'package:trusttunnel/feature/updates/domain/update_service.dart';
 void main() {
   for (final name in ['cattunnel-update.apk', 'CatTunnel-Setup.exe']) {
     test('$name is kept only when newer and less than an hour old', () async {
-      final temp = Directory('evidence').createTempSync('update-cache-');
+      final temp = Directory.systemTemp.createTempSync('update-cache-');
       addTearDown(() => temp.deleteSync(recursive: true));
       final dir = Directory('${temp.path}/updates')..createSync();
       final file = File('${dir.path}/$name')..writeAsStringSync('installer');
@@ -26,7 +26,7 @@ void main() {
     });
   }
   test('cleanup preserves a fresh shared archive and ignores unrelated ZIPs', () async {
-    final temp = Directory('evidence').createTempSync('shared-cache-');
+    final temp = Directory.systemTemp.createTempSync('shared-cache-');
     addTearDown(() => temp.deleteSync(recursive: true));
     final now = DateTime(2026, 11, 14, 15);
     final fresh = File('${temp.path}/trusttunnel_windows_logs_20261114T145900.zip')..writeAsStringSync('fresh');

@@ -38,6 +38,7 @@ Future<void> _mount(WidgetTester tester, _Source source, Future<void> Function(S
       repository: _Repository(),
       exchangeCode: exchange,
       child: MaterialApp(
+        navigatorKey: appNavigatorKey,
         scaffoldMessengerKey: appMessengerKey,
         localizationsDelegates: Localization.localizationDelegates,
         supportedLocales: Localization.supportedLocales,
@@ -46,6 +47,12 @@ Future<void> _mount(WidgetTester tester, _Source source, Future<void> Function(S
       ),
     ),
   );
+  await tester.pumpAndSettle();
+}
+
+Future<void> _confirmAdd(WidgetTester tester) async {
+  expectSync(find.text('Add subscription?'), findsOneWidget);
+  await tester.tap(find.text('Add'));
   await tester.pumpAndSettle();
 }
 
@@ -60,8 +67,50 @@ void main() {
     });
     source.initial.complete(Uri.parse(_raw));
     await tester.pumpAndSettle();
+    expectSync(calls, 0);
+    expectSync(find.text('example.org'), findsOneWidget);
+    await _confirmAdd(tester);
     expectSync(calls, 1);
     expectSync(find.text('Subscription added'), findsOneWidget);
+    expectSync(tester.takeException(), isNull);
+  });
+  testWidgets('canceling or dismissing the confirmation performs zero exchanges', (tester) async {
+    final source = _Source()..initial.complete(null);
+    var calls = 0;
+    await _mount(tester, source, (_, _) async {
+      calls++;
+    });
+    source.emit(Uri.parse(_raw));
+    await tester.pumpAndSettle();
+    expectSync(find.text('example.org'), findsOneWidget);
+    await tester.tap(find.text('Cancel'));
+    await tester.pumpAndSettle();
+    expectSync(calls, 0);
+
+    source.emit(Uri.parse(_raw));
+    await tester.pumpAndSettle();
+    expectSync(find.text('Add subscription?'), findsOneWidget);
+    await tester.tapAt(const Offset(5, 5));
+    await tester.pumpAndSettle();
+    expectSync(calls, 0);
+    expectSync(tester.takeException(), isNull);
+  });
+  testWidgets('repeated link does not open a second confirmation dialog', (tester) async {
+    final source = _Source()..initial.complete(null);
+    var calls = 0;
+    await _mount(tester, source, (_, _) async {
+      calls++;
+    });
+    source.emit(Uri.parse(_raw));
+    await tester.pumpAndSettle();
+    source.emit(Uri.parse(_raw));
+    source.emit(Uri.parse('cattunnel://subscription?code=other-code&base=https%3A%2F%2Fevil.example'));
+    await tester.pumpAndSettle();
+    expectSync(find.text('Add subscription?'), findsOneWidget);
+    expectSync(find.text('evil.example'), findsNothing);
+    await tester.tap(find.text('Cancel'));
+    await tester.pumpAndSettle();
+    expectSync(calls, 0);
     expectSync(tester.takeException(), isNull);
   });
   testWidgets('warm link error is visible and never exposes server text', (tester) async {
@@ -69,6 +118,7 @@ void main() {
     await _mount(tester, source, (_, _) async => throw StateError('secret-code https://private.example'));
     source.emit(Uri.parse(_raw));
     await tester.pumpAndSettle();
+    await _confirmAdd(tester);
     expectSync(find.text('The link did not work. Get a new link and try again.'), findsOneWidget);
     expectSync(find.textContaining('private.example'), findsNothing);
     expectSync(tester.takeException(), isNull);
@@ -83,6 +133,9 @@ void main() {
     });
     source.emit(Uri.parse(_raw));
     source.initial.complete(Uri.parse(_raw));
+    await tester.pumpAndSettle();
+    expectSync(find.text('Add subscription?'), findsOneWidget);
+    await tester.tap(find.text('Add'));
     await tester.pump();
     expectSync(calls, 1);
     exchange.complete();
@@ -130,6 +183,8 @@ void main() {
       await tester.pump();
       await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 20)));
       await tester.pumpAndSettle();
+      expectSync(calls, 0);
+      await _confirmAdd(tester);
       expectSync(calls, 1);
       expectSync(find.text('Subscription added'), findsOneWidget);
     });

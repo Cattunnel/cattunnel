@@ -1,5 +1,5 @@
 import 'package:flutter/material.dart';
-import 'package:trusttunnel/common/error/exception_utils.dart';
+import 'package:trusttunnel/common/error/exception_strings.dart';
 import 'package:trusttunnel/common/error/model/enum/presentation_exception_code.dart';
 import 'package:trusttunnel/common/error/model/presentation_exception.dart';
 import 'package:trusttunnel/common/localization/localization.dart';
@@ -10,7 +10,7 @@ base class PresentationCodeException implements PresentationException {
   const PresentationCodeException({required this.code});
 
   @override
-  String toLocalizedString(BuildContext context) => ExceptionUtils.getBaseExceptionString(code, context.ln);
+  String toLocalizedString(BuildContext context) => ExceptionStrings.getBaseExceptionString(code, context.ln);
 }
 
 final class PresentationNotFoundException extends PresentationCodeException {

@@ -3,7 +3,7 @@ import 'dart:math' as math;
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:trusttunnel/common/assets/font_families.dart';
-import 'package:trusttunnel/common/extensions/context_extensions.dart';
+import 'package:trusttunnel/common/extensions/theme_extensions.dart';
 import 'package:trusttunnel/common/localization/localization.dart';
 
 /// Marks a theme as the «City pop» one (`context.isCityPop`); [night] says
@@ -234,7 +234,7 @@ class CityAppBarTitle extends StatelessWidget {
               fontSize: 11,
               letterSpacing: 2,
               height: 1.2,
-              color: context.colors.neutralDark,
+              color: Theme.of(context).extension<CustomColors>()!.neutralDark,
             ),
           ),
         Text(title, maxLines: 1, overflow: TextOverflow.ellipsis),

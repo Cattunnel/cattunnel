@@ -1,9 +1,9 @@
 import 'package:flutter/widgets.dart';
 import 'package:trusttunnel/common/controller/widget/state_consumer.dart';
 import 'package:trusttunnel/common/extensions/context_extensions.dart';
+import 'package:trusttunnel/data/model/export_logs_archive.dart';
 import 'package:trusttunnel/feature/settings/logs_manager/controller/logs_manager_controller.dart';
 import 'package:trusttunnel/feature/settings/logs_manager/controller/logs_manager_state.dart';
-import 'package:trusttunnel/feature/settings/logs_manager/model/export_logs_archive.dart';
 import 'package:trusttunnel/feature/settings/logs_manager/widgets/scope/logs_manager_scope_aspect.dart';
 import 'package:trusttunnel/feature/settings/logs_manager/widgets/scope/logs_manager_scope_controller.dart';
 

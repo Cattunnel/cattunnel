@@ -1,6 +1,6 @@
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
-import 'package:trusttunnel/feature/vpn/domain/tls_profile_auto.dart';
+import 'package:trusttunnel/data/domain/tls_profile_auto.dart';
 
 void main() {
   test('default browsers map to the engine profile they resemble', () {

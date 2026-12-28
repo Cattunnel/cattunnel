@@ -1,5 +1,4 @@
 import 'package:drift/drift.dart';
-import 'package:trusttunnel/data/database/app_database.dart';
 import 'package:trusttunnel/data/database/migrations/migrations.dart';
 
 class MigrationsV2 implements Migrations {
@@ -7,13 +6,7 @@ class MigrationsV2 implements Migrations {
 
   @override
   Future<void> migrate(GeneratedDatabase db, Migrator m) async {
-    await m.createTable(
-      CertificateTable(
-        db,
-      ),
-    );
-
-    await m.addColumn(Servers(db), Servers(db).tlsPrefix);
-    await m.addColumn(Servers(db), Servers(db).ipv6Enabled);
+    await m.createTable(db.tableNamed('certificate_table'));
+    await db.addColumnsIfMissing(m, 'servers', const ['tls_prefix', 'ipv6_enabled']);
   }
 }

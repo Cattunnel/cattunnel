@@ -3,7 +3,7 @@ import 'package:flutter/material.dart';
 import 'package:trusttunnel/common/assets/asset_icons.dart';
 import 'package:trusttunnel/common/extensions/context_extensions.dart';
 import 'package:trusttunnel/common/localization/localization.dart';
-import 'package:trusttunnel/feature/settings/logs_manager/model/export_logs_archive.dart';
+import 'package:trusttunnel/data/model/export_logs_archive.dart';
 import 'package:trusttunnel/feature/settings/logs_manager/widgets/scope/logs_manager_scope.dart';
 import 'package:trusttunnel/feature/settings/logs_manager/widgets/scope/logs_manager_scope_controller.dart';
 import 'package:trusttunnel/widgets/common/custom_arrow_list_tile.dart';

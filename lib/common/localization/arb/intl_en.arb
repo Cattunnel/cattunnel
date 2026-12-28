@@ -203,9 +203,9 @@
   "antiDpiModeCustom": "Custom string (ByeDPI-style)",
   "antiDpiDesyncLabel": "Bypass string",
   "antiDpiDesyncHint": "-o1+s -d3+s",
-  "antiDpiDesyncHelper": "Space-separated parts: -s, -o or -d and a position. See \"?\" on the section",
+  "antiDpiDesyncHelper": "Space-separated parts: -s, -o, -d, -r with a position and -t with a TTL. See \"?\" on the section",
   "antiDpiDesyncExamples": "Examples:",
-  "antiDpiDesyncErrorUnknown": "\"{token}\": only -s, -o and -d are allowed",
+  "antiDpiDesyncErrorUnknown": "\"{token}\": only -s, -o, -d, -r and -t are allowed",
   "@antiDpiDesyncErrorUnknown": {
     "placeholders": {
       "token": {
@@ -231,6 +231,14 @@
   },
   "antiDpiDesyncErrorTooMany": "At most 8 parts",
   "antiDpiDesyncErrorOobWithoutTtl": "-o needs a -d part after it, or the server stalls",
+  "antiDpiDesyncErrorTtl": "\"{token}\": TTL 1 to 64, once and only together with -d",
+  "@antiDpiDesyncErrorTtl": {
+    "placeholders": {
+      "token": {
+        "type": "String"
+      }
+    }
+  },
   "antiDpiDesyncWrongFieldError": "The bypass string has an error",
   "antiDpiDesyncRequired": "Enter a string or pick another method",
   "serverSectionBypass": "Censorship bypass",
@@ -280,7 +288,7 @@
   "helpAntiDpiModesTitle": "Methods",
   "helpAntiDpiModesBody": "Basic - the packet goes out in two pieces with a pause.\n1, 2, 3 - ByeDPI techniques: an \"urgent\" (OOB) byte the server drops, and a piece with TTL 1 that is lost at the first router and then resent by the system. The filter sees the packet incomplete or out of order.\nAuto - tries 1, 2, 3 in turn and remembers what worked on this network.",
   "helpAntiDpiCustomTitle": "Custom string",
-  "helpAntiDpiCustomBody": "Space-separated parts, in order:\n-s N - a plain split after byte N;\n-o N - a split with an \"urgent\" byte;\n-d N - the piece up to byte N goes out with TTL 1.\nN counts from the packet start, from its end if negative, from the server name with +s (or +h).\nExamples: \"-o1+s -d3+s\" is method 3, \"-d7\" is method 2, \"-s1 -d3+s\".\nNot allowed: -r (the server rejects such a packet) and -o without a -d after it (the server stalls). ByeDPI syntax, but only these three techniques.",
+  "helpAntiDpiCustomBody": "Space-separated parts, in order:\n-s N - a plain split after byte N;\n-o N - a split with an \"urgent\" byte;\n-d N - the piece up to byte N goes out with a low TTL;\n-r N - the ClientHello is cut into two TLS records at byte N;\n-t N - the TTL for the -d parts, 1 to 64 (1 without -t), once and only together with -d.\nN counts from the packet start, from its end if negative, from the server name with +s (or +h).\nExamples: \"-o1+s -d3+s\" is method 3, \"-d7\" is method 2, \"-s1 -d3+s\", \"-r1+s\", \"-d3+s -t3\".\nNot allowed: -o without a -d after it (the server stalls). ByeDPI syntax, but only these techniques.",
   "helpTlsProfileTitle": "TLS fingerprint",
   "helpTlsProfileBody": "Which app the connection looks like during the handshake. Best is your default browser: the filter then sees one fingerprint from your address. Don't change it needlessly: a change during a block can extend the address \"freeze\".",
   "helpRuExitTitle": "Russian exit",
@@ -295,7 +303,7 @@
   "h2PaddingDescription": "The first packets of a connection get random padding. HTTP/2 only",
   "blockQuicLabel": "Turn off QUIC",
   "blockQuicDescription": "UDP to port 443 is refused: browsers and apps fall back to TCP inside the tunnel",
-  "helpExpertBody": "Protocol: HTTP/2 (TCP) or HTTP/3 (QUIC); anti-DPI works with HTTP/2 only.\nCustom SNI: the server name shown in the handshake instead of the domain; the server must accept it.\nSize masking: the first frames of every HTTP/2 stream get random padding (the PADDED flag, part of HTTP/2; the server accepts it as is). The sizes of the tunnel's first requests then differ every time, which makes the VPN harder to recognise. The numbers under the switch say how many frames and how many bytes to add. Costs a little traffic; off by default.\nClient Random: a tag at the start of the handshake random the server recognizes the client by. Set only when the admin says so.",
+  "helpExpertBody": "Protocol: HTTP/2 (TCP) or HTTP/3 (QUIC); anti-DPI works with HTTP/2 only.\nCustom SNI: the server name shown in the handshake instead of the domain; the server must accept it.\nPadding modes (size masking): three choices, off by default. \"Off\" adds no extra bytes; \"TLS\" pads the first encrypted TLS records according to a scheme (for CONNECT and NineLives); \"HTTP/2\" adds random padding to the first frames of every HTTP/2 stream (the PADDED flag, accepted by the server as is). The tunnel's first packet sizes stop repeating, at a small traffic cost.\nClient Random: a tag at the start of the handshake random the server recognizes the client by. Set only when the admin says so.",
   "antiDpiStatusDirect": "Trying without the bypass…",
   "antiDpiStatusCut": "Looks like a filter is cutting the connection",
   "antiDpiStatusTechniqueSingle": "Turning on the bypass…",
@@ -446,8 +454,8 @@
   "copyLink": "Copy link",
   "linkCopiedSnackbar": "Link copied to clipboard",
   "importLinkDialogTitle": "Import from link",
-  "importLinkHint": "tt://?...",
-  "importLinkInvalidError": "This doesn't look like a valid server link",
+  "importLinkHint": "tt://?... or cattunnel://subscription?...",
+  "importLinkInvalidError": "This doesn't look like a valid server or subscription link",
   "scanQrCode": "Scan QR code",
   "scanFromGallery": "From gallery",
   "qrNoCodeInImage": "No QR code in the picture",
@@ -590,12 +598,16 @@
   },
   "catPurrOn": "Purring on",
   "catPurrOff": "Purring off",
-  "diagTitleChecking": "Marsik is checking the connection…",
+  "diagTitleChecking": "Marsik is checking the connection",
   "diagTitleDone": "What stops the connection",
+  "diagTitleResolved": "Found the cause and worked around it",
   "diagStepInternet": "Internet",
-  "diagStepServer": "Server responds",
+  "diagStepDns": "Server name",
+  "diagStepDnsSilent": "DNS is silent",
+  "diagStepDnsLying": "DNS is lying",
+  "diagStepServer": "Address and port",
   "diagStepTls": "Secure connection",
-  "diagStepAccess": "Access",
+  "diagStepAccess": "Key and data",
   "diagStepTraffic": "Traffic after connecting",
   "diagStepNotChecked": "not checked",
   "diagVerdictNoInternet": "Mrrr... Your phone says there is no internet. Check Wi-Fi or mobile data.",
@@ -648,6 +660,11 @@
   "diagVerdictTrafficBlocked": "The server answers and accepts your key, but the connection still won't come up. Looks like your provider chokes the traffic after sign-in.",
   "diagVerdictAddressFrozen": "The server doesn't answer the connection. The provider's filter seems to have frozen its address for 2 minutes. Every new attempt extends the freeze, so it's better to wait or switch to another server.",
   "diagVerdictClockWrong": "Meow! The device clock is way off. Certificate checks fail because of that - for the VPN and for websites. Turn on automatic date and time in the settings and connect again.",
+  "diagVerdictForeignServer": "Something else answered at this address. I did not send your login or password.",
+  "diagVerdictP2pOffline": "Home is offline. Check that the home device is on and has internet.",
+  "diagVerdictP2pNoService": "No introduction service answered. Three possible causes: the network blocks UDP, the phone's clock is wrong, or the home key is wrong.",
+  "diagVerdictP2pNoPath": "Home is online, but the networks did not allow a direct connection. Try Wi-Fi instead of mobile data, or the other way round.",
+  "diagVerdictP2pNoAnswer": "Home did not answer at the known address. The address may have changed.",
   "diagVerdictInconclusive": "The network to the server looks fine, but I couldn't figure out why it won't connect. Try another server or contact your server admin.",
   "diagVerdictBypassNeeded": "The network seems to cut the plain connection, so I'm turning on the bypass and trying to get through. If that does not work, try another server.",
   "diagAutoFailedPlain": "I already tried without the bypass and {count, plural, one{{count} bypass technique} other{{count} bypass techniques}}, and none got through.",
@@ -855,6 +872,7 @@
   "leakBrowserHint": "The browser shows DNS and WebRTC leaks - those can't be checked from inside the app.",
   "leakRunAgain": "Check again",
   "connectionHelp": "How the connection works",
+  "protocolsHelp": "Protocols",
   "readme": "Help",
   "startFailedAlertTitle": "The VPN didn't start",
   "startFailedAlertBody": "Mrrr... The VPN didn't even start connecting: the phone didn't let it start. This happens when another VPN, a firewall or a module with its own tunnel is running. Turn them off and try again. Didn't help? Restart the phone or send a report - it has the real reason.",
@@ -901,6 +919,25 @@
   "appearanceStyleCityPopDescription": "A Tokyo street of the 80s: glass towers, neon signs, wet asphalt and a bay. A cassette panel; the time of day follows the phone's clock, in the light and the dark theme alike.",
   "appearanceStyleAero": "Aero",
   "appearanceStyleAeroDescription": "Frutiger Aero: sky, grass, glass and bubbles. Morning, day, evening and night follow the phone's clock.",
+  "appearanceStyleTrain": "Compartment",
+  "appearanceStyleTrainDescription": "A carriage window: the train runs while you are connected and waits at the station when you are not. Morning, day, evening and night outside.",
+  "appearanceStyleRadio": "Radio set",
+  "appearanceStyleRadioDescription": "A valve radio: servers on the dial, the needle looks for the wave, the green eye shows the link.",
+  "appearanceStyleAero2": "Aero 2",
+  "appearanceStyleAero2Description": "A lake, Marsik in a glass bubble, turbines and clouds. The weather shows the link, the time of day follows the phone.",
+  "sceneTrainOff": "At the station. Traffic goes directly",
+  "sceneTrainWait": "Entering the tunnel",
+  "sceneTrainTrouble": "Red signal: the link dropped",
+  "sceneRadioOff": "Traffic goes directly",
+  "sceneRadioWait": "Looking for the server's wave",
+  "sceneRadioTrouble": "Silence: the link dropped",
+  "sceneAeroOff": "Traffic goes directly",
+  "sceneAeroWait": "Waiting for the server",
+  "sceneAeroTrouble": "The link dropped, connecting again",
+  "sceneNoNetwork": "No network on the device, waiting for it",
+  "sceneTroubleTitle": "No connection",
+  "sceneTryAgain": "Try again",
+  "sceneChange": "Change",
   "appearanceUseStyle": "Use {name}",
   "@appearanceUseStyle": {
     "placeholders": {
@@ -913,6 +950,17 @@
   "appearanceThemeSystem": "Same as the phone",
   "appearanceThemeLight": "Light",
   "appearanceThemeDark": "Dark",
+  "appearanceBackground": "Background",
+  "appearanceBgNone": "None",
+  "appearanceBgNature": "Nature",
+  "appearanceBgJapan": "Japan",
+  "appearanceBgSky": "Sky",
+  "appearanceBgCustom": "Custom photo",
+  "appearanceBgChoosePhoto": "Choose photo",
+  "appearanceBgRemovePhoto": "Remove photo",
+  "appearanceBgCustomHint": "The photo stays only on this device.",
+  "appearanceBgCustomError": "Could not open this image. The previous background is kept.",
+  "appearanceBgProcessing": "Preparing photo...",
   "cozyTapToConnect": "Tap Marsik to connect",
   "cozySessionTime": "Session {time}",
   "cozyPing": "Ping {ms} ms",
@@ -959,7 +1007,7 @@
     }
   },
   "whatsNewTitle": "What's new in {version}",
-  "whatsNewBody": "• IP rotation: one key can use several servers in turn, switching after a random time. See the IP rotation tab in the server settings\n• Servers follow the subscription order, and you can star your favorites: they always stay on top\n• Each subscription and your own keys form a separate group, and you can reorder and rename the groups\n• The ping next to a key now comes from the connection itself, so the app no longer contacts servers outside the protected connection\n• TLS profiles: Chrome 157, Firefox 160 and \"Like an Android app\". Safari is gone: keys that used it now follow the default browser\n• More Russian apps are in the exclusion list, including PSB\n• Minor fixes",
+  "whatsNewBody": "• P2P home connection (experimental): direct encrypted tunnel to a home router behind NAT via a rendezvous service and QR code\n• Two-server chains: for example, \"Home (P2P)\" → foreign server\n• CatWhiskers traffic masking: TLS 1.3 record padding and configurable schemes (for CONNECT and NineLives)\n• Keepalive enabled by default (60–240 s, check signal) to keep connections alive behind NAT\n• Lower background battery drain (fixed idle timers, wakeups, and log writes)\n• Themes: the Train compartment remembers its light setting, and turning VPN off stops the train and its sound\n• Unified key settings form, subscription improvements, and minor fixes",
   "whatsNewPickStyle": "Which main screen do you like?",
   "whatsNewChangeLater": "You can change it any time in Settings → Appearance.",
   "whatsNewDone": "Done",
@@ -1170,8 +1218,8 @@
   "expertXhttpLabel": "NineLives transport",
   "expertXhttpDescription": "The data goes as a pair of GET and POST requests instead of CONNECT",
   "expertNineLivesEncryptionLabel": "NineLives encryption",
-  "expertNineLivesEncryptionDescription": "Own encryption inside TLS. If turned off, only TLS protects the data",
-  "expertNineLivesEncryptionNoKey": "The server sent no key",
+  "expertNineLivesEncryptionDescription": "On: the server sent a key and does not let you in without encryption",
+  "expertNineLivesEncryptionNoKey": "Off: the server has no key, only TLS protects the data",
   "expertXhttpPathLabel": "Path prefix",
   "expertXhttpPathHint": "/api/v2/",
   "expertNumberWrong": "A whole number is required",
@@ -1190,7 +1238,7 @@
   "helpKeepaliveTitle": "Keepalive",
   "helpKeepaliveBody": "An idle tunnel sometimes gets closed: the server counts the session as unneeded, and a mobile network can freeze the connection quietly. Keepalive sends a signal on an idle session, so it stays alive.\nInterval: the engine takes a random number from the value you set to four times that value, so with 60 seconds the ping goes every 60..240 seconds.\nSignal: a session check (a light request; the server counts it as a request and keeps the tunnel) or an HTTP/2 PING frame (what browsers send, but the server does not count it as a request, so it does not hold the tunnel).\nSession lifetime: how many seconds the session lives without a signal. 0 means: as long as the server keeps it.",
   "helpXhttpTitle": "NineLives",
-  "helpXhttpBody": "Usually the tunnel talks to the server with CONNECT requests. In the NineLives mode every connection of an app carries a pair of requests: GET down and POST up, and the destination address rides inside the body. On the wire these are ordinary HTTP requests.\nInside TLS the data is encrypted once more with the server key (the «NineLives encryption» switch). After a short break the session goes on and the connections of your apps stay open.",
+  "helpXhttpBody": "Usually the tunnel talks to the server with CONNECT requests. In the NineLives mode every connection of an app carries a pair of requests: GET down and POST up, and the destination address rides inside the body. On the wire these are ordinary HTTP requests.\nIf the server sent a key, the data is encrypted once more inside TLS, and this is required: such a server does not let you in without encryption. With no key, only TLS protects the data. After a short break the session goes on and the connections of your apps stay open. More: «Help» → «Protocols».",
   "expertSettingsWrong": "Check the values in the expert settings",
   "reportDesktopSaved": "Report saved: {path}. The text is already on the clipboard. Send the file or text to your administrator.",
   "reportOpenFolder": "Open folder",
@@ -1206,8 +1254,12 @@
   "diagDesktopNetworkHint": "Open system settings → Network or Wi-Fi. Connect to your network and open a browser: the network may require sign-in. Then run the check again.",
   "cityMusicOn": "Play the music",
   "cityMusicOff": "Stop the music",
+  "trainSoundOn": "Play train sound",
+  "trainSoundOff": "Mute train sound",
   "subscriptionLinkAdded": "Subscription added",
   "subscriptionLinkFailed": "The link did not work. Get a new link and try again.",
+  "serverDetailsLoadError": "Could not load server form data. Check app data folder access and try again.",
+  "retry": "Retry",
   "closeAppTitle": "Close CatTunnel?",
   "closeAppDescription": "Minimize to tray or quit? If VPN is connected, quitting will disconnect it.",
   "closeAppNoTrayDescription": "Quit CatTunnel? Quitting will disconnect the VPN.",
@@ -1222,6 +1274,7 @@
   "subscriptionOverride": "Override subscription",
   "subscriptionOverrideDescription": "Your own settings for this server instead of the subscription",
   "subscriptionDifferent": "Key differs from the server",
+  "subscriptionServerGone": "Not in the subscription",
   "subscriptionRestore": "Restore server settings",
   "subscriptionChallengeWrong": "Incorrect. Try another question.",
   "subscriptionRestoreFailed": "Could not fetch the server key. Settings were kept.",
@@ -1246,6 +1299,10 @@
   "networkCheckDnsMatch": "DNS matches the subscription address.",
   "networkCheckDnsDifferent": "DNS differs from the subscription address. This can be load balancing, rather than spoofing.",
   "networkCheckDnsUnknown": "Could not compare DNS with the subscription IP.",
+  "networkCheckDnsSilent": "This network's DNS did not answer.",
+  "networkCheckDnsLies": "This network's DNS gave a wrong address.",
+  "networkCheckSameAddress": "Same address as \"{server}\". I checked the secure connection there.",
+  "@networkCheckSameAddress": {"placeholders": {"server": {"type": "String"}}},
   "networkCheckReachable": "reachable",
   "networkCheckUnreachable": "unresponsive or closed",
   "networkCheckDiagnosis": "Marsik’s diagnosis",
@@ -1266,11 +1323,568 @@
   "subscriptionPollMilliseconds": "{value} ms",
   "subscriptionPollSeconds": "{value} s",
   "subscriptionPollClose": "Close",
+  "postQuantumTls": "Post-quantum TLS key exchange",
+  "postQuantumTlsDescription": "On by default, matching Chrome. Turning it off shrinks ClientHello, but the TLS fingerprint no longer matches Chrome.",
+  "expertUploadFrameLabel": "Client upload frame, bytes",
+  "expertUploadFrameHint": "1024..16375 (max = 16375). Cannot exceed the key limit.",
+  "expertXmuxConnsMinLabel": "TLS pool min",
+  "expertXmuxConnsMaxLabel": "TLS pool max",
+  "expertXmuxStreamsMinLabel": "Streams per TLS min",
+  "expertXmuxStreamsMaxLabel": "Streams per TLS max",
+  "expertXmuxPauseMinLabel": "Handshake pause min, ms",
+  "expertXmuxPauseMaxLabel": "Handshake pause max, ms",
+  "expertXmuxHandshakesPerMinLabel": "Handshakes per minute",
+  "expertXmuxLifetimeMinLabel": "TLS lifetime min, s",
+  "expertXmuxLifetimeMaxLabel": "TLS lifetime max, s",
+  "expertShapeNotMeasuredHint": "Traffic shape was not measured with this value.",
+  "keyGroupConnection": "Connection",
+  "keyGroupNineLives": "NineLives",
+  "keyGroupPad": "PAD",
+  "keyGroupXmux": "Connection pool",
+  "keyGroupHeaders": "Headers",
+  "keyFieldSourceDefault": "default",
+  "keyFieldSourceKey": "from key",
+  "keyFieldSourceSubscription": "from subscription",
+  "keyFieldSourceUser": "changed",
+  "keyFieldSourceDefaultSemantics": "default",
+  "keyFieldSourceKeySemantics": "from key",
+  "keyFieldSourceSubscriptionSemantics": "from subscription",
+  "keyFieldSourceUserSemantics": "changed by you",
+  "keyFieldDetailsWhatItDoes": "What it does",
+  "keyFieldDetailsAllowedValues": "Allowed values",
+  "keyFieldDetailsOwner": "Who sets it",
+  "keyFieldDetailsSource": "Value source",
+  "keyFieldDetailsClose": "Close",
+  "keyFieldDetailsOwnerServerOrUser": "Set by the key or subscription; the user can change it manually.",
+  "keyFieldDetailsOwnerServerOnly": "Set by the server or engine only.",
+  "keyFieldDetailsOwnerUser": "Set by the user on this device.",
+  "keyPadTechLabel": "Padding technology",
+  "keyPadTechOff": "Off",
+  "keyPadTechCatWhiskers": "CatWhiskers",
+  "keyPadTechCustom": "Custom setup",
+  "keyPadTechDetail": "CatWhiskers is the CatTunnel padding technology. It adds random bytes to TLS records (nested TLS, headers, control frames and HTTP/2 data) so packet sizes do not give the tunnel away. The app sets the numbers. Custom setup opens the PAD mode and string for manual editing.",
+  "keyPadModeLabel": "PAD mode",
+  "keyPadModeOff": "Off",
+  "keyPadModeTls": "TLS",
+  "keyPadModeH2": "HTTP/2",
+  "keyPadSchemeLabel": "PAD scheme",
+  "keyPadSchemeHint": "v=1;tls=64-320/*;hdr=16-96/*;ctrl=40-90/*;data=16-128/*@20;cap=16384;sbuf=8192;buf=262144",
+  "keyPadSchemeDetail": "TLS 1.3 record padding string for a custom setup: tls, hdr, ctrl and data rules plus budgets for added bytes. Usually comes from the key or subscription.",
+  "keyPadSchemeTlsEmptyWarning": "Warning: without a scheme, TLS record padding does not turn on. Set a scheme or turn this mode off.",
+  "keyXhttpTlsPadLabel": "NineLives TLS padding",
+  "keyXhttpTlsPadDescription": "Add padding to TLS records in NineLives transport",
+  "keyXhttpPadSummaryLabel": "NineLives uplink padding (PAD 0x06)",
+  "keyXhttpPadDescription": "PAD 0x06 frames on uplink (0x5A-0x5D). Client starts per connection inside the tunnel; server applies per session.",
+  "keyXhttpPadFramesLabel": "PAD 0x06 frames per connection",
+  "keyXhttpPadMinBytesLabel": "PAD 0x06 min bytes",
+  "keyXhttpPadMaxBytesLabel": "PAD 0x06 max bytes",
+  "keyXhttpPadBudgetLabel": "PAD 0x06 budget, bytes",
+  "keyXhttpPadOff": "Off (0 frames)",
+  "keyXhttpPadOn": "{frames} frames, {min}..{max} bytes, budget {budget} bytes",
+  "@keyXhttpPadOn": {
+    "placeholders": {
+      "frames": {
+        "type": "int"
+      },
+      "min": {
+        "type": "int"
+      },
+      "max": {
+        "type": "int"
+      },
+      "budget": {
+        "type": "int"
+      }
+    }
+  },
+  "keyHeadersReadOnlyNote": "editable in 1.6",
+  "keyHeadersReadOnlyHint": "Fixed engine headers. Read-only in 1.5.10, editable in 1.6.",
+  "keyHeadersDetailBody": "Fixed HTTP/2 header sent by the engine on tunnel requests. Read-only in 1.5.10.",
+  "keyHeadersAllowedValues": "Fixed by engine (editable in 1.6)",
+  "importDuplicateTitle": "Server already exists",
+  "importDuplicateMessage": "This key matches \"{serverName}\" (address, username, password). Update it or add as new?",
+  "@importDuplicateMessage": {
+    "placeholders": {
+      "serverName": {
+        "type": "String"
+      }
+    }
+  },
+  "importDuplicateUpdate": "Update",
+  "importDuplicateAddNew": "Add as new",
+  "importDuplicateCancel": "Cancel",
+  "keyQuicTransportNote": "NineLives, PAD, connection pool, upload frame cap, and CatTail are not used over HTTP/3 (QUIC).",
+  "keyPadSchemeH2OnlyHint": "In HTTP/2 mode, only hdr and data rules apply.",
+  "padSchemeInvalidError": "Invalid PAD scheme: check limits and make sure min < max.",
+  "padSchemeSummaryLabel": "Scheme string",
+  "padSchemePresetCatWhiskers": "Same string as CatWhiskers",
+  "padSchemePresetCustom": "Custom string",
+  "padSchemeEmpty": "Empty (scheme padding off)",
+  "padSchemePasteButton": "Paste string",
+  "padSchemeClearButton": "Clear",
+  "padSchemePasteTitle": "Paste scheme string",
+  "padSchemeApplyButton": "Apply",
+  "padRuleTlsLabel": "tls (nested TLS)",
+  "padRuleHdrLabel": "hdr (H2 headers)",
+  "padRuleCtrlLabel": "ctrl (H2 control)",
+  "padRuleDataLabel": "data (H2 data)",
+  "padRuleMinLabel": "Min, B",
+  "padRuleMaxLabel": "Max, B",
+  "padRuleCountLabel": "Count",
+  "padRuleAllLabel": "All (*)",
+  "padRuleProbLabel": "Prob., %",
+  "padSchemeCapLabel": "Max TLS record (cap), B",
+  "padSchemeSbufLabel": "Stream budget (sbuf), B",
+  "padSchemeBufLabel": "Session budget (buf), B",
+  "padSchemeErrorConstant": "Constant padding is forbidden: min must be less than max.",
+  "padSchemeErrorInverted": "Minimum exceeds maximum.",
+  "padSchemeErrorRange": "Allowed range: {min}..{max}",
+  "@padSchemeErrorRange": {
+    "placeholders": {
+      "min": {
+        "type": "int"
+      },
+      "max": {
+        "type": "int"
+      }
+    }
+  },
+  "padSchemeErrorCapRange": "Allowed: 0 or {min}..{max}",
+  "@padSchemeErrorCapRange": {
+    "placeholders": {
+      "min": {
+        "type": "int"
+      },
+      "max": {
+        "type": "int"
+      }
+    }
+  },
+  "subscriptionImportConfirmTitle": "Add subscription?",
+  "subscriptionImportConfirmBody": "The app will contact this server, send your device details (device key, ID, OS, and model), and add the subscription it returns.",
+  "subscriptionImportConfirmAction": "Add",
   "@subscriptionPollFailed": {
     "placeholders": {
       "count": {
         "type": "int"
       }
     }
-  }
+  },
+  "keyValueOn": "On",
+  "keyValueOff": "Off",
+  "keyValueNone": "None",
+  "keyValueHidden": "Set",
+  "keyValueDefault": "Default",
+  "keyValueOwn": "Custom",
+  "keyNumberAboveMax": "Minimum cannot exceed maximum",
+  "keyShowValue": "Show",
+  "keyHideValue": "Hide",
+  "keyCertificateDetail": "Server certificate (PEM), if self-signed",
+  "keyCertificateRemove": "Remove certificate",
+  "keyBypassHint": "Picks a way for this network",
+  "keyBypassAuto": "Auto",
+  "keyBypassBasic": "Basic",
+  "keyBypassCustom": "Custom",
+  "keyBypassNumber": "Method {n}",
+  "@keyBypassNumber": {
+    "placeholders": {
+      "n": {
+        "type": "int"
+      }
+    }
+  },
+  "keyBlockHttp3": "Not used: HTTP/3 is selected",
+  "keyBlockConnect": "Not used: standard method (CONNECT) is selected",
+  "keyBlockNineLives": "Not used: NineLives is selected",
+  "keyBlockDesync": "Not used: bypass is not set to Custom",
+  "keyBlockPadPreset": "Not used: CatWhiskers padding is selected",
+  "keyBlockPadOff": "Not used: padding is off",
+  "keyBlockScheme": "Not used: PAD scheme replaces this in HTTP/2 mode",
+  "keyBlockSwitchedOff": "Not used: \"{name}\" is off",
+  "@keyBlockSwitchedOff": {
+    "placeholders": {
+      "name": {
+        "type": "String"
+      }
+    }
+  },
+  "keyBlockP2p": "Not used: home (P2P) key",
+  "keyDnsLabel": "DNS servers",
+  "keySniDetail": "Server name in the TLS handshake (SNI), if a different one is needed",
+  "keySniPoolLabel": "Backup server names (SNI)",
+  "keySniPoolDetail": "Extra names from the key (tag 0x52) for parallel connections and fallback",
+  "keySniPoolEmpty": "No backup names in this key",
+  "keyMethodLabel": "Connection method",
+  "keyMethodDetail": "How traffic travels to the server. Sets protocol and NineLives together without rewriting older keys.",
+  "keyMethodHint": "Standard CONNECT, NineLives, HTTP/3",
+  "keyMethodConnect": "Standard (CONNECT)",
+  "keyMethodConnectHint": "Standard HTTP/2 CONNECT",
+  "keyMethodNineLives": "NineLives",
+  "keyMethodHttp3": "HTTP/3",
+  "keyMethodHttp3Hint": "Over QUIC (UDP)",
+  "keyXhttpPathDetail": "Path prefix for NineLives HTTP/2 requests (starts with /)",
+  "keyServerKeyLabel": "NineLives server key",
+  "keyServerKeyDetail": "Server public key from the subscription (tag 0x51). Read-only.",
+  "keyServerKeyNone": "No key sent by the server",
+  "keyPadLabel": "Padding",
+  "keyPadHint": "Adds random bytes so packet sizes give the VPN away less",
+  "keyPadModeDetail": "Which layer to pad: TLS records, HTTP/2, or off",
+  "keyUplinkBytesLabel": "Bytes per PAD 0x06 frame",
+  "keyMaskFramesLabel": "Legacy HTTP/2 padding frames",
+  "keyMaskBytesLabel": "Legacy HTTP/2 padding bytes",
+  "keyUploadFrameDetail": "Maximum upload frame size, bytes",
+  "keyLimitFromKey": "Limit set by the key: {n}",
+  "@keyLimitFromKey": {
+    "placeholders": {
+      "n": {
+        "type": "String"
+      }
+    }
+  },
+  "keyFloorFromKey": "Minimum set by the key: {n}",
+  "@keyFloorFromKey": {
+    "placeholders": {
+      "n": {
+        "type": "String"
+      }
+    }
+  },
+  "keyPoolConnsLabel": "Concurrent connections",
+  "keyPoolStreamsLabel": "Streams per connection",
+  "keyPoolPauseLabel": "Pause between handshakes, ms",
+  "keyPoolLifetimeLabel": "TLS lifetime, seconds",
+  "keySectionCatTail": "CatTail",
+  "keySubscriptionLabel": "Subscription \"{name}\"",
+  "@keySubscriptionLabel": {
+    "placeholders": {
+      "name": {
+        "type": "String"
+      }
+    }
+  },
+  "keyRoutingLabel": "What goes through VPN",
+  "keyRoutingHint": "Routing profile",
+  "keyAllSettingsLabel": "All key settings",
+  "keyChangedCount": "Changed: {n}",
+  "@keyChangedCount": {
+    "placeholders": {
+      "n": {
+        "type": "int"
+      }
+    }
+  },
+  "keySearchHint": "Search settings",
+  "keySearchEmpty": "Nothing found. Try another word",
+  "keyRestoreSection": "Restore this section",
+  "keyRestoreFromSubscription": "Restore from subscription",
+  "keyShapeNotMeasured": "Traffic shape with your values has not been measured",
+  "keyFieldSourceAboveSubscription": "above subscription",
+  "keyFieldSourceAboveSubscriptionSemantics": "above subscription",
+  "keyWasValue": "was {value}",
+  "@keyWasValue": {
+    "placeholders": {
+      "value": {
+        "type": "String"
+      }
+    }
+  },
+  "keySectionAccess": "Address and sign-in",
+  "keySectionLook": "Connection look",
+  "keySectionBypass": "Block bypass",
+  "keySectionNineLives": "NineLives",
+  "keySectionPad": "Padding",
+  "keySectionPool": "Connection pool",
+  "keySectionKeepalive": "Keepalive",
+  "keySectionRotation": "IP rotation",
+  "keySectionDns": "DNS and IPv6",
+  "keySectionHeaders": "Headers",
+  "keySectionP2p": "Home (P2P)",
+  "keySectionP2pHomeOnly": "home key only",
+  "keySectionP2pStubBody": "Home exit settings (introduction services, known address, mask) are only available for a home (P2P) key.",
+  "keySectionHeadersEngine": "engine",
+  "keyRotationAddressesCount": "{count, plural, one{{count} address} other{{count} addresses}}",
+  "@keyRotationAddressesCount": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "keyRotationAddressesLabel": "Addresses and names (SNI)",
+  "keySetupRowAction": "Configure",
+  "keyHeadersHonestNote": "Headers are set by the engine. Read-only for now.",
+  "addChainOption": "Chain",
+  "addHomeOption": "Home/P2P",
+  "addChainCaption": "Chain: two servers in a row.",
+  "addHomeCaption": "Home: exit through home internet.",
+  "chainNewTitle": "New chain",
+  "chainEditTitle": "Chain",
+  "chainNameLabel": "Name",
+  "chainDefaultName": "{first}, then {second}",
+  "@chainDefaultName": {
+    "placeholders": {
+      "first": {
+        "type": "String"
+      },
+      "second": {
+        "type": "String"
+      }
+    }
+  },
+  "chainStepFirstLabel": "1. Connect first to",
+  "chainStepSecondLabel": "2. Exit through",
+  "chainChooseServer": "Choose",
+  "chainChangeServer": "Change",
+  "chainFirstPickerTitle": "First server",
+  "chainSecondPickerTitle": "Second server",
+  "chainNotEligibleSection": "Not eligible as second server",
+  "chainIneligibleHttp3": "HTTP/3 key",
+  "chainIneligibleCatTail": "CatTail is on in this key",
+  "chainIneligibleP2p": "P2P can only be first",
+  "chainIneligibleSameAsFirst": "already first",
+  "chainSecondPaddingLabel": "Second server padding",
+  "chainSecondPaddingHint": "You can turn it off if {first} is abroad. Keep it on if it is in Russia",
+  "@chainSecondPaddingHint": {
+    "placeholders": {
+      "first": {
+        "type": "String"
+      }
+    }
+  },
+  "chainKillSwitchOn": "on",
+  "chainKillSwitchLocked": "Cannot be turned off in a chain",
+  "chainKillSwitchSettingsNote": "On while a chain is selected",
+  "chainSubtitleExit": "Chain, websites see {server}",
+  "@chainSubtitleExit": {
+    "placeholders": {
+      "server": {
+        "type": "String"
+      }
+    }
+  },
+  "chainStatusConnectingFirst": "Connecting to {first}",
+  "@chainStatusConnectingFirst": {
+    "placeholders": {
+      "first": {
+        "type": "String"
+      }
+    }
+  },
+  "chainStatusConnectingSecond": "{first} is up, connecting to {second}",
+  "@chainStatusConnectingSecond": {
+    "placeholders": {
+      "first": {
+        "type": "String"
+      },
+      "second": {
+        "type": "String"
+      }
+    }
+  },
+  "chainErrorFirstDown": "{first} does not answer, {second} was not tried",
+  "@chainErrorFirstDown": {
+    "placeholders": {
+      "first": {
+        "type": "String"
+      },
+      "second": {
+        "type": "String"
+      }
+    }
+  },
+  "chainErrorSecondDown": "{first} is up, {second} does not answer",
+  "@chainErrorSecondDown": {
+    "placeholders": {
+      "first": {
+        "type": "String"
+      },
+      "second": {
+        "type": "String"
+      }
+    }
+  },
+  "chainErrorSecondRefused": "{second} refused the connection",
+  "@chainErrorSecondRefused": {
+    "placeholders": {
+      "second": {
+        "type": "String"
+      }
+    }
+  },
+  "chainErrorKeyRejected": "{server} rejected the key",
+  "@chainErrorKeyRejected": {
+    "placeholders": {
+      "server": {
+        "type": "String"
+      }
+    }
+  },
+  "chainInternetBlocked": "Internet is blocked until it reconnects",
+  "chainServerMissing": "\"{server}\" is gone. Choose another one",
+  "@chainServerMissing": {
+    "placeholders": {
+      "server": {
+        "type": "String"
+      }
+    }
+  },
+  "chainNeedTwoServers": "Add at least two servers to build a chain",
+  "chainDeleteTitle": "Delete chain?",
+  "chainDeleteDescription": "Chain \"{name}\" will be deleted. The servers will stay in your list.",
+  "@chainDeleteDescription": {
+    "placeholders": {
+      "name": {
+        "type": "String"
+      }
+    }
+  },
+  "chainDeletedSnackbar": "Chain deleted",
+  "chainSavedSnackbar": "Chain saved",
+  "chainRetry": "Try again",
+  "chainStop": "Stop",
+  "chainStatusNoConnection": "No connection",
+  "homeAddTitle": "Add home",
+  "homeScanQrButton": "Scan QR from home device",
+  "homePasteLinkButton": "Paste link",
+  "homeManualExpand": "Enter manually",
+  "homeDefaultName": "Home",
+  "homeKeyLabel": "Home key",
+  "homeCertNameLabel": "Certificate name",
+  "homeServicesLabel": "Introduction services",
+  "homeServicesCount": "{count} of {max}",
+  "@homeServicesCount": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      },
+      "max": {
+        "type": "int"
+      }
+    }
+  },
+  "homeServiceNumber": "Introduction service {index}",
+  "@homeServiceNumber": {
+    "placeholders": {
+      "index": {
+        "type": "int"
+      }
+    }
+  },
+  "homeServiceNotAdded": "not added",
+  "homeKnownAddressLabel": "Known address",
+  "homeKnownAddressHint": "needed if the port is forwarded or home has IPv6",
+  "homeKnownAddPrompt": "Home address, if known",
+  "homeMaskLabel": "Mask",
+  "homeMaskHint": "Hides the look of QUIC on the direct path",
+  "homeRememberAddressLabel": "Remember home address",
+  "homeRememberLastSeen": "last: {when}",
+  "@homeRememberLastSeen": {
+    "placeholders": {
+      "when": {
+        "type": "String"
+      }
+    }
+  },
+  "homeRememberNone": "no address saved yet",
+  "homeForgetAddress": "Forget",
+  "homeForgetAddressFull": "Forget the home address",
+  "homeKnockFirstLabel": "Knock right away",
+  "homeKnockFirstHint": "Try the previous address alongside the services",
+  "homeSaveButton": "Save home",
+  "homeSavedSnackbar": "Home added",
+  "homeAddressForgottenSnackbar": "Home address forgotten",
+  "homeLinkNotHomeError": "This is a regular server link, not a home link",
+  "homeValidationKeyInvalid": "Home key must be 32 bytes in base64",
+  "homeValidationServicesOrKnown": "Enter at least one introduction service or known address (IP:port)",
+  "homeValidationAddressFormat": "Format: IP:port (for example 192.0.2.1:3000)",
+  "homeStatusSearching": "Looking for home",
+  "homeStatusConnectedSub": "Direct path, exit through home",
+  "homeStatusReconnecting": "Lost the connection to home, looking again",
+  "homeFailureOffline": "Home is offline",
+  "homeFailureOfflineHint": "Check the home device",
+  "homeFailureNoService": "No introduction service answered",
+  "homeFailureNoPath": "Networks did not allow a direct connection",
+  "homeFailureNoAnswer": "Home did not answer at the known address",
+  "diagVerdictDnsSilent": "This network's DNS did not answer. I connected using the address that worked last time.",
+  "diagVerdictDnsLying": "This network's DNS gave a wrong address. I connected using the last one that worked.",
+  "diagVerdictDnsNoSavedAddress": "DNS did not answer and I have no saved address yet. It appears after the first connection. Try another network.",
+  "diagVerdictAddressOtherOk": "\"{server}\" is silent while your other servers answer. Its address may be blocked, or it is off.",
+  "@diagVerdictAddressOtherOk": {
+    "placeholders": {
+      "server": {
+        "type": "String"
+      }
+    }
+  },
+  "diagVerdictPortBlocked": "Port {port} is closed, but port {other} on the same server is open.",
+  "@diagVerdictPortBlocked": {
+    "placeholders": {
+      "port": {
+        "type": "int"
+      },
+      "other": {
+        "type": "int"
+      }
+    }
+  },
+  "diagVerdictSniBlocked": "It connected under another name of the same server, so this network blocks by name.",
+  "diagVerdictCutAfterBytesNineLives": "{count, plural, one{The connection broke at the same point. Try a NineLives key if you have one.} other{The connection broke at the same point {count} times in a row. Try a NineLives key if you have one.}}",
+  "@diagVerdictCutAfterBytesNineLives": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "diagVerdictUdpBlocked": "HTTP/3 does not get through, but the standard connection to this server works. The network may be blocking UDP.",
+  "diagVerdictInconclusiveSteps": "I could not find the cause. Here is what I checked: {steps}. Send the report to the admin.",
+  "@diagVerdictInconclusiveSteps": {
+    "placeholders": {
+      "steps": {
+        "type": "String"
+      }
+    }
+  },
+  "diagSwitchToStandard": "Standard connection",
+  "diagTryNineLives": "Try {server}",
+  "@diagTryNineLives": {
+    "placeholders": {
+      "server": {
+        "type": "String"
+      }
+    }
+  },
+  "networksCheckConnection": "Check connection",
+  "networksCheckAllServers": "Check all my servers",
+  "networksDetailsServerReason": "{server}: {reason}",
+  "@networksDetailsServerReason": {
+    "placeholders": {
+      "server": {
+        "type": "String"
+      },
+      "reason": {
+        "type": "String"
+      }
+    }
+  },
+  "networksDetailsServerSni": "{server}: name {sni}",
+  "@networksDetailsServerSni": {
+    "placeholders": {
+      "server": {
+        "type": "String"
+      },
+      "sni": {
+        "type": "String"
+      }
+    }
+  },
+  "networksReasonDnsSilent": "DNS is silent",
+  "networksReasonDnsLying": "DNS is lying",
+  "networksReasonPortBlocked": "port blocked",
+  "networksReasonTlsBlocked": "handshake cut",
+  "networksReasonSniBlocked": "blocked by name",
+  "networksReasonCutAfterBytes": "cut after first KB",
+  "networksReasonUdpBlocked": "UDP blocked",
+  "networksReasonAddressBlocked": "address silent",
+  "networksReasonAddressFrozen": "address frozen"
 }

@@ -15,6 +15,7 @@ import 'package:trusttunnel/feature/server/servers/domain/server_latency_tester.
 import 'package:trusttunnel/feature/server/servers/widget/scope/servers_scope.dart';
 import 'package:trusttunnel/feature/settings/app_logging/widgets/scope/app_logging_scope.dart';
 import 'package:trusttunnel/feature/settings/excluded_routes/widgets/scope/excluded_routes_scope.dart';
+import 'package:trusttunnel/feature/vpn/domain/connection_doctor.dart';
 import 'package:trusttunnel/feature/vpn/domain/network_state.dart';
 import 'package:trusttunnel/feature/vpn/models/vpn_controller.dart';
 import 'package:trusttunnel/feature/vpn/widgets/vpn_scope.dart';
@@ -55,10 +56,12 @@ class AutoFailoverScope extends StatefulWidget {
   }
 
   /// Whether [other] is a fair alternative to [current]: the same
-  /// subscription, not a reserve key (the cascade is kept for emergencies)
-  /// and not a Russian-exit one. A self-added key is the person's own
-  /// choice, and another subscription is another account.
+  /// subscription, not a reserve key (the cascade is kept for emergencies),
+  /// not a Russian-exit one, and never a Home (P2P) server. A self-added key
+  /// (including Home) is the person's own choice, and another subscription is
+  /// another account.
   static bool canUseAsAlternative(Server current, Server other) {
+    if (current.serverData.isP2p || other.serverData.isP2p) return false;
     final subscription = current.serverData.subscriptionName;
     if (subscription == null || other.id == current.id) return false;
 
@@ -86,6 +89,22 @@ class _AutoFailoverScopeState extends State<AutoFailoverScope> {
   /// Our own stop+start is under way: its "disconnected" isn't the person's.
   bool _switching = false;
 
+  /// Deferred while Marsik's doctor dialog is open; runs once it closes.
+  bool _deferredByDoctor = false;
+
+  @override
+  void initState() {
+    super.initState();
+    ConnectionDoctor.marsikOpen.addListener(_onDoctorVisibility);
+  }
+
+  void _onDoctorVisibility() {
+    if (!ConnectionDoctor.marsikOpen.value && _deferredByDoctor && mounted) {
+      _deferredByDoctor = false;
+      _onState();
+    }
+  }
+
   @override
   void didChangeDependencies() {
     super.didChangeDependencies();
@@ -98,6 +117,7 @@ class _AutoFailoverScopeState extends State<AutoFailoverScope> {
 
   @override
   void dispose() {
+    ConnectionDoctor.marsikOpen.removeListener(_onDoctorVisibility);
     _states?.removeListener(_onState);
     _failTimer?.cancel();
     _backTimer?.cancel();
@@ -138,13 +158,24 @@ class _AutoFailoverScopeState extends State<AutoFailoverScope> {
     }
   }
 
-  Server? _selected() => mounted ? ServersScope.controllerOf(context, listen: false).selectedServer : null;
+  Server? _selected() {
+    if (!mounted) return null;
+    final scope = ServersScope.controllerOf(context, listen: false);
+    if (scope.selectedChain != null) return null;
+
+    return scope.selectedServer;
+  }
 
   bool get _enabled => AutoFailoverPreferences.enabled(context.dependencyFactory.sharedPreferences);
 
   Future<void> _onFailed() async {
     _failTimer = null;
     if (!mounted || !_enabled) return;
+    if (ConnectionDoctor.marsikOpen.value) {
+      _deferredByDoctor = true;
+
+      return;
+    }
     final state = _states!.value;
     if (state == VpnState.connected || state == VpnState.disconnected || state == VpnState.waitingForNetwork) {
       return;

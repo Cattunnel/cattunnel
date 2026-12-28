@@ -2,6 +2,7 @@ import 'dart:math' as math;
 import 'dart:ui' as ui;
 
 import 'package:flutter/material.dart';
+import 'package:trusttunnel/widgets/parallax/parallax_math.dart';
 
 /// Time of day of the «Аэро» style; the backdrop and the theme follow the
 /// phone's clock (see AeroClock).
@@ -664,8 +665,9 @@ class AeroScenePainter extends CustomPainter {
   // ---------------------------------------------------------------- frame
 
   void _layer(Canvas canvas, double depth, VoidCallback paint) {
+    final shift = parallaxOffset(tilt, depth, _size.width);
     canvas.save();
-    canvas.translate(tilt.dx * depth * _s, tilt.dy * depth * 0.6 * _s);
+    canvas.translate(shift.dx, shift.dy);
     paint();
     canvas.restore();
   }

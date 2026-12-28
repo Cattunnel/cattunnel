@@ -151,17 +151,11 @@ class CustomAlertDialog extends StatelessWidget {
           if (divideTitle) const Divider(),
         ],
         if (content != null)
-          Flexible(
-            child: scrollable
-                ? ListView(
-                    padding: EdgeInsets.zero,
-                    shrinkWrap: true,
-                    children: <Widget>[
-                      if (content != null) dialogContent,
-                    ],
-                  )
-                : dialogContent,
-          ),
+          scrollable
+              ? dialogContent
+              : Flexible(
+                  child: dialogContent,
+                ),
         if (actionsBuilder != null) ...[
           if (content == null)
             const SizedBox(
@@ -172,17 +166,21 @@ class CustomAlertDialog extends StatelessWidget {
         ],
       ];
 
+      final dialogColumn = Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: columnChildren,
+      );
+
       return PopScope(
         canPop: onClose == null,
         onPopInvokedWithResult: (didPop, result) => !didPop ? onClose?.call() : null,
         child: Dialog(
           child: SizedBox(
-            width: 280,
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: columnChildren,
-            ),
+            width: isWide ? 420 : 280,
+            // When scrollable, scroll the whole dialog (title + fields + actions)
+            // so fields never collapse to 0 px on short screens or large fonts.
+            child: scrollable ? SingleChildScrollView(child: dialogColumn) : dialogColumn,
           ),
         ),
       );

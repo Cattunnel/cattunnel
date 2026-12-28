@@ -1,5 +1,11 @@
+FLUTTER ?= flutter
+DART ?= dart
+PYTHON ?= python3
+PUB_FLAGS ?=
+
 .PHONY: gen ln init release-android aux-setup-android-signing \
-        ci-lint-dart ci-test-flutter \
+        check check-quick check-arch \
+        ci-lint-dart ci-test-flutter ci-test-plugin ci-test-tools \
         ci-build-android-apk ci-build-android-aab \
         ci-setup-ruby ci-setup-gpr \
         ci-fastlane-build-ipa ci-fastlane-build-simulator \
@@ -8,22 +14,22 @@
 
 gen:
 	@echo "* Starting code generation... *"
-	@dart run build_runner build --delete-conflicting-outputs
+	@$(DART) run build_runner build --delete-conflicting-outputs
 	@$(MAKE) -C plugins/vpn_plugin gen
 	@echo "* Code generation successful *"
 
 ln:
 	@echo "* Generating localizations *"
-	@dart run intl_utils:generate
+	@$(DART) run intl_utils:generate
 
 init:
 	@echo "* Running flutter clean *"
-	@flutter clean
+	@$(FLUTTER) clean
 	@echo "* Getting latest dependencies *"
-	@flutter pub get
+	@$(FLUTTER) pub get
 	@echo "* Running build runner *"
-	@dart run build_runner build --delete-conflicting-outputs
-	@dart pub run intl_utils:generate
+	@$(DART) run build_runner build --delete-conflicting-outputs
+	@$(DART) run intl_utils:generate
 	@$(MAKE) -C plugins/vpn_plugin init
 
 .dart_tool/package_config.json: pubspec.yaml pubspec.lock
@@ -86,14 +92,38 @@ release-android:
 	@echo "* Android release build done *"
 
 ci-lint-dart:
-	@echo "* Running flutter analyze *"
-	@flutter analyze
+	@echo "* Running flutter analyze (lib + plugins/vpn_plugin) *"
+	@$(FLUTTER) analyze $(PUB_FLAGS) lib
+	@(cd plugins/vpn_plugin && $(FLUTTER) analyze $(PUB_FLAGS))
 	@echo "* Lint OK *"
 
-ci-test-flutter:
+check-arch:
+	@echo "* Checking Dart architecture (cycles & layer boundaries) *"
+	@$(PYTHON) tools/check_dart_arch.py --strict
+	@echo "* Architecture OK *"
+
+ci-test-plugin:
+	@echo "* Running plugins/vpn_plugin tests *"
+	@(cd plugins/vpn_plugin && $(FLUTTER) test $(PUB_FLAGS))
+	@echo "* Plugin tests OK *"
+
+ci-test-tools:
+	@echo "* Running release manifest tests *"
+	@$(PYTHON) -m unittest tools/test_release_manifests.py
+	@echo "* Tool tests OK *"
+
+ci-test-flutter: ci-test-plugin
 	@echo "* Running flutter test *"
-	@flutter test
+	@$(FLUTTER) test $(PUB_FLAGS)
 	@echo "* Tests OK *"
+
+check-quick: ci-lint-dart check-arch ci-test-plugin ci-test-tools
+	@echo "* Running fast flutter tests (excluding test/qa) *"
+	@$(FLUTTER) test $(PUB_FLAGS) $$(find test -maxdepth 1 -name '*_test.dart') test/common test/data test/feature test/widgets
+	@echo "* Quick check OK *"
+
+check: ci-lint-dart check-arch ci-test-tools ci-test-flutter
+	@echo "* Full check OK *"
 
 ci-setup-gpr:
 	@if [ -z "$$GPR_KEY" ]; then \

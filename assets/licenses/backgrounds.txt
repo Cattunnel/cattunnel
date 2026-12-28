@@ -1,0 +1,27 @@
+Background photo scenes bundled with CatTunnel (assets/backgrounds/)
+
+id        | category | source                                                                                | author         | license  | date       | layers | notes
+nature_01 | nature   | https://commons.wikimedia.org/wiki/File:Pine_trees_by_the_mountain_lake_(Unsplash).jpg | Anne Kaercher  | CC0 1.0  | 2015-10-12 | 4      | Original Unsplash: https://unsplash.com/photos/auwz3zxqDwc (annesacchetti)
+nature_04 | nature   | https://www.rawpixel.com/image/3299572/free-photo-image-cc0-creative-commons          | Public Domain  | CC0 1.0  |            | 3      | Small waterfall creek surrounded by mossy rocks
+japan_01  | japan    | https://commons.wikimedia.org/wiki/File:Fuji,_assorted_-_FujiAssorted6854.jpg            | lumoplank      | CC0      |            | 3      |
+japan_10  | japan    | https://commons.wikimedia.org/wiki/File:Fuji,_assorted_-_FujiAssorted6859.jpg            | lumoplank      | CC0      |            | 3      |
+japan_06  | japan    | https://commons.wikimedia.org/wiki/File:Rikugien_and_Koishikawa_Korakuen_-_TokyoGardens800.jpg | lumoplank | CC0      |            | 3      |
+sky_02    | sky      | https://www.flickr.com/photos/142802911@N08/54341968550                                 | MaxwellFury    | CC0 1.0  |            | 3      |
+
+License details:
+
+1. Source photograph (nature_01):
+   Creative Commons CC0 1.0 Universal Public Domain Dedication
+   http://creativecommons.org/publicdomain/zero/1.0/deed.en
+   No attribution is required; credit is provided for transparency.
+
+2. Layer separation and background inpainting (L1..L4):
+   The transparent parallax layers (L2..L4) and inpainted background plate (L1)
+   were produced from the CC0 source photograph using Google image generation
+   under the Gemini API Additional Terms of Service (Effective March 23, 2026):
+   https://ai.google.dev/gemini-api/terms
+   Section "Use of Generated Content":
+   "Some of our Services allow you to generate original content. Google won't
+   claim ownership over that content. You acknowledge that Google may generate
+   the same or similar content for others and that we reserve all rights to do so."
+   Prohibited Use Policy: https://policies.google.com/terms/generative-ai/use-policy

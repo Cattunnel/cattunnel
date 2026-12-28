@@ -4,9 +4,11 @@ import 'package:flutter/material.dart';
 import 'package:trusttunnel/common/assets/assets_images.dart';
 import 'package:trusttunnel/common/extensions/context_extensions.dart';
 import 'package:trusttunnel/common/localization/localization.dart';
+import 'package:trusttunnel/data/model/active_target.dart';
 import 'package:trusttunnel/data/model/vpn_state.dart';
 import 'package:trusttunnel/feature/security/domain/security_platform.dart';
 import 'package:trusttunnel/feature/server/servers/widget/scope/servers_scope.dart';
+import 'package:trusttunnel/feature/settings/networks/widgets/networks_screen.dart';
 import 'package:trusttunnel/feature/support/problem_report.dart';
 import 'package:trusttunnel/feature/vpn/widgets/auto_failover_scope.dart';
 import 'package:trusttunnel/feature/vpn/widgets/connection_diagnosis_dialog.dart';
@@ -165,7 +167,13 @@ class _ConnectionWatchdogState extends State<ConnectionWatchdog> {
     }
 
     final serversController = ServersScope.controllerOf(context, listen: false);
-    final server = serversController.selectedServer;
+    final activeTarget = serversController.activeTarget;
+    final server = switch (activeTarget) {
+      OrdinaryServerTarget(:final server) => server,
+      HomeServerTarget(:final server) => server,
+      ChainTarget(:final firstServer, :final secondServer) => firstServer ?? secondServer,
+      null => serversController.selectedServer,
+    };
     if (server == null) {
       return;
     }
@@ -175,9 +183,17 @@ class _ConnectionWatchdogState extends State<ConnectionWatchdog> {
       await ConnectionDiagnosisDialog.show(
         context,
         server: server,
-        otherServers: serversController.servers
-            .where((other) => AutoFailoverScope.canUseAsAlternative(server, other))
-            .toList(),
+        target: activeTarget,
+        otherServers: activeTarget is OrdinaryServerTarget
+            ? serversController.servers
+                  .where((other) => AutoFailoverScope.canUseAsAlternative(server, other))
+                  .toList()
+            : const [],
+        onOpenNetworks: () {
+          if (mounted) {
+            context.push(const NetworksScreen());
+          }
+        },
       );
     } finally {
       _dialogOpen = false;

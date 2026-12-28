@@ -1,4 +1,7 @@
 import 'package:flutter_test/flutter_test.dart';
+import 'package:shared_preferences/shared_preferences.dart';
+import 'package:trusttunnel/data/datasources/app_split_settings_datasource.dart';
+import 'package:trusttunnel/data/datasources/local_sources/app_split_settings_datasource_impl.dart';
 import 'package:trusttunnel/feature/settings/app_split/domain/auto_bypass_apps.dart';
 import 'package:trusttunnel/feature/settings/app_split/domain/ru_app_packages.dart';
 
@@ -33,6 +36,40 @@ void main() {
   test('Yandex Browser stays in the VPN: prefix, known list and community lists notwithstanding', () {
     const browsers = ['com.yandex.browser', 'com.yandex.browser.beta', 'com.yandex.browser.alpha', 'com.yandex.browser.lite'];
     expect(suggestRuApps([...browsers, 'ru.yandex.searchplugin'], downloaded: browsers.toSet()), {'ru.yandex.searchplugin'});
+  });
+
+  test('AniLabX and Anixart stay in the VPN even when community lists name them', () {
+    const animeApps = ['xyz.anilabx.app', 'com.swiftsoft.anixartd'];
+    expect(suggestRuApps([...animeApps, 'ru.sberbankmobile']), {'ru.sberbankmobile'});
+    expect(
+      suggestRuApps([...animeApps, 'com.x.bank'], downloaded: {...animeApps, 'com.x.bank'}),
+      {'com.x.bank'},
+    );
+  });
+
+  test('saved manual user bypass for AniLabX/Anixart survives update while auto-bypass drops them', () async {
+    SharedPreferences.setMockInitialValues({
+      'app_split_mode': AppSplitMode.exclude.name,
+      'app_split_apps_exclude': ['xyz.anilabx.app', 'com.example.local'],
+      'app_split_auto_ru_cn': true,
+    });
+    final prefs = await SharedPreferences.getInstance();
+    final ds = AppSplitSettingsDataSourceImpl(preferences: prefs);
+
+    final mode = await ds.getMode();
+    final picked = await ds.getApps(mode);
+    const installed = ['xyz.anilabx.app', 'com.swiftsoft.anixartd', 'ru.sberbankmobile', 'com.example.local'];
+    final auto = AutoBypassApps(
+      ru: suggestRuApps(installed, downloaded: {'xyz.anilabx.app', 'com.swiftsoft.anixartd'}),
+      other: const {},
+    );
+    final effectiveExcluded = {...picked, ...auto.bypassing(otherOn: await ds.getAutoRuCn())};
+
+    // User's manual exclude choice for AniLabX is preserved; Anixart (not manually picked) now uses VPN.
+    expect(effectiveExcluded, contains('xyz.anilabx.app'));
+    expect(effectiveExcluded, contains('com.example.local'));
+    expect(effectiveExcluded, contains('ru.sberbankmobile'));
+    expect(effectiveExcluded, isNot(contains('com.swiftsoft.anixartd')));
   });
 
   test('Uzbek apps and local tools are "other direct", not Russian', () {

@@ -3,6 +3,8 @@ import 'dart:async';
 import 'package:adguard_logger/adguard_logger.dart';
 import 'package:flutter/services.dart';
 import 'package:trusttunnel/common/logging/app_logger.dart';
+import 'package:trusttunnel/data/model/active_target.dart';
+import 'package:trusttunnel/data/model/server.dart';
 import 'package:trusttunnel/data/model/server_data.dart';
 import 'package:trusttunnel/data/model/vpn_state.dart';
 import 'package:trusttunnel/di/model/initialization_helper.dart';
@@ -35,13 +37,17 @@ abstract final class TileConnect {
     final init = await const InitializationHelperIo(headless: true).init();
     final repositories = init.repositoryFactory;
 
-    final lastServerId = await repositories.autoConnectOnLaunchSettingsRepository.getLastServerId();
-    if (lastServerId == null) {
-      return 'no last server';
-    }
-    final server = await repositories.serverRepository.getServerById(id: lastServerId);
-    if (server == null) {
-      return 'last server not found';
+    final target = await repositories.activeTargetRepository.getLastTarget();
+    final Server server;
+    switch (target) {
+      case null:
+        return 'no last server';
+      case ChainTarget():
+        return 'chain target not supported in tile yet';
+      case OrdinaryServerTarget(server: final picked):
+        server = picked;
+      case HomeServerTarget(server: final picked):
+        server = picked;
     }
     final routingProfile = await repositories.routingRepository.getProfileById(id: server.serverData.routingProfileId);
     if (routingProfile == null) {
@@ -55,7 +61,7 @@ abstract final class TileConnect {
     );
 
     var data = server.serverData;
-    if (data.antiDpi && data.antiDpiMode == ServerData.antiDpiAuto) {
+    if (!data.isP2p && data.antiDpi && data.antiDpiMode == ServerData.antiDpiAuto) {
       final auto = AntiDpiAuto(init.dependenciesFactory.sharedPreferences);
       final fingerprint = await NetworkFingerprints.current();
       final order = auto.order(serverId: server.id, network: fingerprint.key);

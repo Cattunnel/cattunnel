@@ -1,5 +1,5 @@
 import 'package:flutter/material.dart';
-import 'package:trusttunnel/common/error/exception_utils.dart';
+import 'package:trusttunnel/common/error/exception_strings.dart';
 import 'package:trusttunnel/common/error/model/presentation_exception.dart';
 import 'package:trusttunnel/common/error/model/presentation_field.dart';
 import 'package:trusttunnel/common/localization/generated/l10n.dart';
@@ -21,7 +21,7 @@ class PresentationFieldException implements PresentationException {
       if (index != 0) {
         buffer.writeln();
       }
-      buffer.write(ExceptionUtils.getFieldExceptionString(field, ln));
+      buffer.write(ExceptionStrings.getFieldExceptionString(field.code, field.fieldName, ln));
     }
 
     return buffer.toString();

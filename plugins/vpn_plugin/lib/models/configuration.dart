@@ -1,6 +1,7 @@
 import 'package:flutter/foundation.dart';
 import 'package:vpn_plugin/models/configuration_log_level.dart';
 import 'package:vpn_plugin/models/endpoint.dart';
+import 'package:vpn_plugin/models/outbound_socks.dart';
 import 'package:vpn_plugin/models/socks.dart';
 import 'package:vpn_plugin/models/tun.dart';
 import 'package:vpn_plugin/models/vpn_mode.dart';
@@ -85,7 +86,14 @@ final class Configuration {
   /// Defaults are chosen to be safe and useful for development:
   /// - [logLevel] defaults to [ConfigurationLogLevel.debug].
   /// - [killSwitchEnabled] defaults to `true`.
-  /// - [postQuantumGroupEnabled] defaults to `false`.
+  /// - [postQuantumGroupEnabled] defaults to `true`.
+  /// Listen on [socks] for another engine instead of opening the TUN: the
+  /// first server of a chain. The engine takes exactly one of the two.
+  final bool listensOnSocks;
+
+  /// The proxy to reach the server through: the second server of a chain.
+  final OutboundSocks? outboundSocks;
+
   const Configuration({
     this.logLevel = ConfigurationLogLevel.debug,
     this.killSwitchEnabled = true,
@@ -94,11 +102,13 @@ final class Configuration {
     required this.endpoint,
     required this.tun,
     required this.socks,
+    this.listensOnSocks = false,
+    this.outboundSocks,
   });
 
   @override
   String toString() =>
-      'Configuration(logLevel: $logLevel, vpnMode: $vpnMode, endpoint: $endpoint, tun: $tun, socks: $socks, killSwitchEnabled: $killSwitchEnabled, postQuantumGroupEnabled: $postQuantumGroupEnabled)';
+      'Configuration(logLevel: $logLevel, vpnMode: $vpnMode, endpoint: $endpoint, tun: $tun, socks: $socks, killSwitchEnabled: $killSwitchEnabled, postQuantumGroupEnabled: $postQuantumGroupEnabled, listensOnSocks: $listensOnSocks, outboundSocks: $outboundSocks)';
 
   @override
   bool operator ==(covariant Configuration other) {
@@ -110,7 +120,9 @@ final class Configuration {
         other.tun == tun &&
         other.socks == socks &&
         other.killSwitchEnabled == killSwitchEnabled &&
-        other.postQuantumGroupEnabled == postQuantumGroupEnabled;
+        other.postQuantumGroupEnabled == postQuantumGroupEnabled &&
+        other.listensOnSocks == listensOnSocks &&
+        other.outboundSocks == outboundSocks;
   }
 
   @override
@@ -122,5 +134,7 @@ final class Configuration {
     socks,
     killSwitchEnabled,
     postQuantumGroupEnabled,
+    listensOnSocks,
+    outboundSocks,
   ]);
 }

@@ -12,6 +12,12 @@ class FontFamilies {
   static const delaGothicOne = 'DelaGothicOne';
   static const mPlus1p = 'MPlus1p';
 
+  /// «Приёмник»: Oranienbaum on the dial; «Купе»: Sofia Sans Condensed on the
+  /// board; Golos Text for the small text of both.
+  static const oranienbaum = 'Oranienbaum';
+  static const sofiaCondensed = 'SofiaSansCondensed';
+  static const golos = 'GolosText';
+
   /// proxy for the Apple system fonts (currently redirect to the equivalent of SF Pro Text and SF Pro Display)
   static const cupertinoSystemText = 'CupertinoSystemText';
 

@@ -3,9 +3,23 @@ The full license text is shown under the "CatTunnel" entry of this page
 and at https://www.apache.org/licenses/LICENSE-2.0
 
 Native VPN engine (libtrusttunnel_android.so):
-- TrustTunnelClient 1.1.5-rc.6 - Copyright AdGuard Software Ltd - https://github.com/TrustTunnel/TrustTunnelClient
-- DnsLibs 2.10.1 - Copyright AdGuard Software Ltd - https://github.com/AdguardTeam/DnsLibs
-- NativeLibsCommon 8.1.49 - Copyright AdGuard Software Ltd - https://github.com/AdguardTeam/NativeLibsCommon
+- TrustTunnelClient 1.3.0-rc.3 - Copyright AdGuard Software Ltd - https://github.com/TrustTunnel/TrustTunnelClient
+- DnsLibs 2.10.2 - Copyright AdGuard Software Ltd - https://github.com/AdguardTeam/DnsLibs
+- NativeLibsCommon 8.1.54 - Copyright AdGuard Software Ltd - https://github.com/AdguardTeam/NativeLibsCommon
+- trusttunnel-deeplink (TrustTunnel 1.3.0-beta.2) - Copyright AdGuard Software Ltd - https://github.com/TrustTunnel/TrustTunnel
+
+Rust crates in the native VPN engine, used under the Apache-2.0 option of
+their "MIT OR Apache-2.0" (or wider) licenses:
+- Rust standard library 1.95 - The Rust Project Developers - https://github.com/rust-lang/rust
+- base64 0.21.7 - Copyright (c) 2015 Alice Maz - https://github.com/marshallpierce/rust-base64
+- equivalent 1.0.2 - https://github.com/indexmap-rs/equivalent
+- hashbrown 0.16.1 - Copyright (c) 2016 Amanieu d'Antras - https://github.com/rust-lang/hashbrown
+- hex 0.4.3 - Copyright (c) 2015-2020 The rust-hex Developers - https://github.com/KokaKiwi/rust-hex
+- indexmap 2.13.0 - https://github.com/indexmap-rs/indexmap
+- rustls-pemfile 1.0.4 - Copyright (c) 2016 Joseph Birr-Pixton - https://github.com/rustls/pemfile
+- serde 1.0.228, serde_core 1.0.228 - https://github.com/serde-rs/serde
+- thiserror 1.0.69 - https://github.com/dtolnay/thiserror
+- toml 0.7.8, toml_edit 0.19.15, toml_datetime 0.6.11, serde_spanned 0.6.9 - Copyright (c) Individual contributors - https://github.com/toml-rs/toml
 
 Android libraries:
 - androidx.activity:activity-ktx:1.9.0

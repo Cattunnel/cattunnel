@@ -32,7 +32,7 @@ void main() {
         targets.add('$host:$port');
         return port == 8443;
       },
-      diagnose: (server) async {
+      diagnose: (server, {required ip}) async {
         handshakes++;
         expect(server.id, 'own');
         return const ConnectionDiagnosis(verdict: DiagnosisVerdict.inconclusive);
@@ -43,18 +43,18 @@ void main() {
       isFrozen: (_) => false,
     );
     await check.run([_server('manual', subscription: false), _server('own')], onResult: results.add);
-    expect(targets, ['203.0.113.5:8443', '203.0.113.5:443', '203.0.113.5:995']);
+    expect(targets, ['203.0.113.5:8443']);
     expect(handshakes, 1);
     expect(pauses.every((d) => d >= const Duration(seconds: 1)), isTrue);
-    expect(results.single.dnsMatches, isTrue);
-    expect(results.single.tcp[443], isFalse);
+    expect(results.single.dns, DnsCheck.match);
+    expect(results.single.tcp, {8443: true});
   });
   test('frozen endpoints get no DNS/TCP/TLS probes', () async {
     final results = <NetworkCheckResult>[];
     final check = NetworkCheck(
       lookup: (_) => throw StateError('DNS'),
       tcpProbe: (_, _) => throw StateError('TCP'),
-      diagnose: (_) => throw StateError('TLS'),
+      diagnose: (_, {required ip}) => throw StateError('TLS'),
       isFrozen: (_) => true,
       pause: (_) async {},
     );
@@ -66,7 +66,7 @@ void main() {
     final check = NetworkCheck(
       lookup: (_) => dns.future,
       tcpProbe: (_, _) => throw StateError('TCP after cancel'),
-      diagnose: (_) => throw StateError('TLS after cancel'),
+      diagnose: (_, {required ip}) => throw StateError('TLS after cancel'),
       isFrozen: (_) => false,
       pause: (_) async {},
     );
@@ -78,7 +78,7 @@ void main() {
   test('an active bypass round prevents any probes', () async {
     AntiDpiAuto.running.value = true;
     addTearDown(() => AntiDpiAuto.running.value = false);
-    final check = NetworkCheck(lookup: (_) => throw StateError('DNS'), diagnose: (_) => throw StateError('TLS'));
+    final check = NetworkCheck(lookup: (_) => throw StateError('DNS'), diagnose: (_, {required ip}) => throw StateError('TLS'));
     await check.run([_server('own')], onResult: (_) => fail('active round'));
   });
 }

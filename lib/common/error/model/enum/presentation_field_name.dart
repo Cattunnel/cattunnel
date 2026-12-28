@@ -19,4 +19,5 @@ enum PresentationFieldName {
   rotationAddresses,
   rotationTerm,
   cattail,
+  padScheme,
 }

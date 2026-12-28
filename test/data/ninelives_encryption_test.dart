@@ -13,11 +13,13 @@ void main() {
     expect(_server(key: 'public-key', xhttp: true, encryption: true).engineXhttpServerKey, 'public-key');
   });
 
-  test('the key is kept but not sent when the local switch is off', () {
+  // Owner 13.12: a key on the server means encryption is required, no key
+  // means TLS only. The server decides; an old "off" saved on the device
+  // (1.5.9) must not strip the key, or a 1.5.10 server refuses the session.
+  test('a saved "encryption off" from 1.5.9 is ignored: the key still goes to the engine', () {
     final server = _server(key: 'public-key', xhttp: true, encryption: false);
 
-    expect(server.xhttpServerKey, 'public-key');
-    expect(server.engineXhttpServerKey, '');
+    expect(server.engineXhttpServerKey, 'public-key');
   });
 
   test('a server without a key never sends one', () {

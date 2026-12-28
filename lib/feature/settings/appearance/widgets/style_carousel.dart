@@ -5,6 +5,9 @@ import 'package:trusttunnel/common/assets/assets_images.dart';
 import 'package:trusttunnel/common/extensions/context_extensions.dart';
 import 'package:trusttunnel/common/localization/localization.dart';
 import 'package:trusttunnel/common/theme/appearance_preferences.dart';
+import 'package:trusttunnel/data/model/vpn_state.dart';
+import 'package:trusttunnel/widgets/scenes/plate_style.dart';
+import 'package:trusttunnel/widgets/scenes/scene_home.dart';
 import 'package:trusttunnel/widgets/y2k/marsik_image.dart';
 
 /// The styles side by side in a horizontal carousel: swipe (or tap a
@@ -21,7 +24,16 @@ class StyleCarousel extends StatefulWidget {
 }
 
 class _StyleCarouselState extends State<StyleCarousel> {
-  static const _order = [AppStyle.cityPop, AppStyle.aero, AppStyle.y2k, AppStyle.cozy, AppStyle.minimal];
+  static const _order = [
+    AppStyle.train,
+    AppStyle.aero2,
+    AppStyle.radio,
+    AppStyle.cityPop,
+    AppStyle.aero,
+    AppStyle.y2k,
+    AppStyle.cozy,
+    AppStyle.minimal,
+  ];
 
   late int _page = math.max(0, _order.indexOf(widget.initial));
   late final PageController _controller = PageController(viewportFraction: 0.78, initialPage: _page);
@@ -42,6 +54,21 @@ class _StyleCarouselState extends State<StyleCarousel> {
   Widget build(BuildContext context) {
     final colors = context.colors;
     final names = {
+      AppStyle.train: (
+        context.ln.appearanceStyleTrain,
+        context.ln.appearanceStyleTrainDescription,
+        const _ScenePreview(PlateLook.train),
+      ),
+      AppStyle.radio: (
+        context.ln.appearanceStyleRadio,
+        context.ln.appearanceStyleRadioDescription,
+        const _ScenePreview(PlateLook.radio),
+      ),
+      AppStyle.aero2: (
+        context.ln.appearanceStyleAero2,
+        context.ln.appearanceStyleAero2Description,
+        const _ScenePreview(PlateLook.aero2),
+      ),
       AppStyle.cityPop: (
         context.ln.appearanceStyleCityPop,
         context.ln.appearanceStyleCityPopDescription,
@@ -243,6 +270,29 @@ class _MinimalPreview extends StatelessWidget {
       ],
     );
   }
+}
+
+/// The style's own scene, standing still, at the hour of the current theme.
+class _ScenePreview extends StatelessWidget {
+  final PlateLook look;
+
+  const _ScenePreview(this.look);
+
+  @override
+  Widget build(BuildContext context) => ExcludeSemantics(
+    child: ClipRRect(
+      borderRadius: BorderRadius.circular(12),
+      child: FittedBox(
+        fit: BoxFit.cover,
+        clipBehavior: Clip.hardEdge,
+        child: SizedBox(
+          width: 420,
+          height: 330,
+          child: ScenePicture(look: look, state: VpnState.connected, fixedSeconds: 3),
+        ),
+      ),
+    ),
+  );
 }
 
 /// Tiny sketch of «City pop»: dusk sky, a striped sun, a skyline and a red band.

@@ -110,6 +110,10 @@ class VpnLoggerExtension extends LoggerExtension<VpnLoggerExtension> {
     LogPayloadBuilder? payloadBuilder,
     List<String> tags,
   ) {
+    if (LogLevel.debug.severity < logger.listenableLevel.severity) {
+      return;
+    }
+
     logDebug(
       '$message: ${(logger as AppLogger).sanitizer.sanitize<Object>(payloadBuilder?.call())}',
       additionalTags: tags,

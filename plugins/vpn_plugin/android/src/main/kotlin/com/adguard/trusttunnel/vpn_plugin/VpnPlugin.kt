@@ -25,6 +25,9 @@ class VpnPlugin :
         private const val FAILURE_CHANNEL_NAME = "vpn_plugin_event_channel_failures"
         private const val DIAGNOSTIC_CHANNEL_NAME = "vpn_plugin_event_channel_diagnostics"
         private const val PING_CHANNEL_NAME = "vpn_plugin_event_channel_pings"
+        private const val ADDRESS_CHANNEL_NAME = "vpn_plugin_event_channel_addresses"
+        private const val P2P_ADDRESS_CHANNEL_NAME = "vpn_plugin_event_channel_p2p_addresses"
+        private const val HOP_CHANNEL_NAME = "vpn_plugin_event_channel_hops"
     }
 
     private lateinit var appContext: Context
@@ -35,11 +38,15 @@ class VpnPlugin :
     private var failureChannel: EventChannel? = null
     private var diagnosticChannel: EventChannel? = null
     private var pingChannel: EventChannel? = null
+    private var addressChannel: EventChannel? = null
+    private var p2pAddressChannel: EventChannel? = null
+    private var hopChannel: EventChannel? = null
     
     private lateinit var vpnImpl: NativeVpnImpl
 
     private lateinit var deepLinkImpl: DeepLinkImpl
 
+    private var pendingFirstConfig: String? = null
     private var pendingConfig: String? = null
 
     override fun onAttachedToEngine(binding: FlutterPlugin.FlutterPluginBinding) {
@@ -73,6 +80,18 @@ class VpnPlugin :
         pingChannel = EventChannel(messenger, PING_CHANNEL_NAME).apply {
             setStreamHandler(vpnImpl.pingHandler)
         }
+
+        addressChannel = EventChannel(messenger, ADDRESS_CHANNEL_NAME).apply {
+            setStreamHandler(vpnImpl.addressHandler)
+        }
+
+        p2pAddressChannel = EventChannel(messenger, P2P_ADDRESS_CHANNEL_NAME).apply {
+            setStreamHandler(vpnImpl.p2pAddressHandler)
+        }
+
+        hopChannel = EventChannel(messenger, HOP_CHANNEL_NAME).apply {
+            setStreamHandler(vpnImpl.hopHandler)
+        }
     }
 
     override fun onDetachedFromEngine(binding: FlutterPlugin.FlutterPluginBinding) {
@@ -81,11 +100,17 @@ class VpnPlugin :
         failureChannel?.setStreamHandler(null)
         diagnosticChannel?.setStreamHandler(null)
         pingChannel?.setStreamHandler(null)
+        addressChannel?.setStreamHandler(null)
+        p2pAddressChannel?.setStreamHandler(null)
+        hopChannel?.setStreamHandler(null)
         stateChannel = null
         queryLogChannel = null
         failureChannel = null
         diagnosticChannel = null
         pingChannel = null
+        addressChannel = null
+        p2pAddressChannel = null
+        hopChannel = null
     }
 
     override fun onAttachedToActivity(binding: ActivityPluginBinding) {
@@ -108,11 +133,17 @@ class VpnPlugin :
 
     override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?): Boolean {
         if (requestCode == REQ_VPN_PREPARE) {
+            val firstCfg = pendingFirstConfig
             val cfg = pendingConfig
+            pendingFirstConfig = null
             pendingConfig = null
             if (cfg != null && resultCode == Activity.RESULT_OK) {
                 val ctx = activity ?: appContext
-                vpnImpl.startPrepared(ctx, cfg)
+                if (firstCfg != null) {
+                    vpnImpl.startChainPrepared(ctx, firstCfg, cfg)
+                } else {
+                    vpnImpl.startPrepared(ctx, cfg)
+                }
             }
             return true
         }
@@ -126,6 +157,7 @@ class VpnPlugin :
             if (prepare == null) {
                 vpnImpl.startPrepared(act, config)
             } else {
+                pendingFirstConfig = null
                 pendingConfig = config
                 act.startActivityForResult(prepare, REQ_VPN_PREPARE)
             }
@@ -133,6 +165,25 @@ class VpnPlugin :
             val prepare = AndroidVpnService.prepare(appContext)
             if (prepare == null) {
                 vpnImpl.startPrepared(appContext, config)
+            }
+        }
+    }
+
+    override fun startChain(firstConfig: String, config: String, firstHopAddresses: List<String>) {
+        val act = activity
+        if (act != null) {
+            val prepare = AndroidVpnService.prepare(act)
+            if (prepare == null) {
+                vpnImpl.startChainPrepared(act, firstConfig, config)
+            } else {
+                pendingFirstConfig = firstConfig
+                pendingConfig = config
+                act.startActivityForResult(prepare, REQ_VPN_PREPARE)
+            }
+        } else {
+            val prepare = AndroidVpnService.prepare(appContext)
+            if (prepare == null) {
+                vpnImpl.startChainPrepared(appContext, firstConfig, config)
             }
         }
     }
@@ -155,5 +206,9 @@ class VpnPlugin :
 
     override fun clearLogs() {
         vpnImpl.clearLogs()
+    }
+
+    override fun getAppProxyInfo(): AppProxyInfo? {
+        return vpnImpl.getAppProxyInfo()
     }
 }

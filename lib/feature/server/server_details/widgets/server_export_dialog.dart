@@ -30,6 +30,8 @@ class ServerExportDialog extends StatelessWidget {
           child: QrImageView(
             data: link,
             size: 200,
+            // Black modules: without a plate they vanish on dark dialogs.
+            backgroundColor: Colors.white,
             errorStateBuilder: (context, error) => SizedBox(
               width: 200,
               height: 200,

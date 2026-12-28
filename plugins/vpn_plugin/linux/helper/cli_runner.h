@@ -19,6 +19,7 @@ struct Paths {
     std::string cli = "/usr/lib/cattunnel/trusttunnel_client";
     std::string state_dir = "/run/cattunnel";  // client.toml, root 0600
     std::string log_file = "/var/log/cattunnel/client.log";
+    std::string config_name = "client.toml";
 };
 
 /**
@@ -57,6 +58,17 @@ class CliRunner {
     /** Reaps an exited CLI. @return true if it just ended (state -> disconnected). */
     bool ReapIfExited();
 
+    /** The state changes the client made right before ReapIfExited. */
+    std::vector<CliState> TakeLastStates() { return std::exchange(last_states_, {}); }
+
+    void DropEvents() {
+        failures_.clear();
+        diagnostics_.clear();
+        addresses_.clear();
+        p2p_addresses_.clear();
+        last_states_.clear();
+    }
+
     /** The last [max] records, oldest first. */
     std::vector<std::string> Records(size_t max) const;
 
@@ -68,6 +80,15 @@ class CliRunner {
 
     /** What the engine said about the last session to the endpoint, since the last call. */
     std::vector<std::string> TakeDiagnostics() { return std::exchange(diagnostics_, {}); }
+
+    /** Verified "IP:port" of the server from the last ReadOutput, if any. */
+    std::vector<std::string> TakeAddresses() { return std::exchange(addresses_, {}); }
+
+    /** Where the home was found, "IP:port", since the last call. */
+    std::vector<std::string> TakeP2pAddresses() { return std::exchange(p2p_addresses_, {}); }
+
+    /** Active loopback SOCKS5 app proxy reported by the CLI, if any. */
+    std::optional<vpn_plugin::cli_output::AppProxy> app_proxy() const { return app_proxy_; }
 
     /** Feeds one line of CLI output (public for tests). */
     std::optional<CliState> OnLine(const std::string& line);
@@ -82,8 +103,12 @@ class CliRunner {
     std::string partial_;
     CliState state_ = CliState::kDisconnected;
     std::deque<std::string> records_;
+    std::vector<CliState> last_states_;
     std::vector<std::string> failures_;
     std::vector<std::string> diagnostics_;
+    std::vector<std::string> addresses_;
+    std::vector<std::string> p2p_addresses_;
+    std::optional<vpn_plugin::cli_output::AppProxy> app_proxy_;
     size_t records_bytes_ = 0;
 };
 

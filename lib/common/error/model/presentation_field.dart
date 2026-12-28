@@ -1,5 +1,5 @@
 import 'package:flutter/material.dart';
-import 'package:trusttunnel/common/error/exception_utils.dart';
+import 'package:trusttunnel/common/error/exception_strings.dart';
 import 'package:trusttunnel/common/error/model/enum/presentation_field_exception_code.dart';
 import 'package:trusttunnel/common/error/model/enum/presentation_field_name.dart';
 import 'package:trusttunnel/common/localization/localization.dart';
@@ -13,5 +13,6 @@ class PresentationField {
     required this.fieldName,
   });
 
-  String toLocalizedString(BuildContext context) => ExceptionUtils.getFieldExceptionString(this, context.ln);
+  String toLocalizedString(BuildContext context) =>
+      ExceptionStrings.getFieldExceptionString(code, fieldName, context.ln);
 }

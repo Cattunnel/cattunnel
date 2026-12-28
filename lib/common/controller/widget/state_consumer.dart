@@ -59,13 +59,14 @@ class StateConsumer<C extends StateController<S>, S extends Object> extends Stat
 class _StateConsumerState<C extends StateController<S>, S extends Object> extends State<StateConsumer<C, S>> {
   late C _controller;
   late S _previousState;
+  bool _subscribed = false;
 
   @override
-  void didChangeDependencies() {
+  void initState() {
+    super.initState();
     _controller = widget.controller;
     _previousState = _controller.state;
     _subscribe();
-    super.didChangeDependencies();
   }
 
   @override
@@ -99,9 +100,15 @@ class _StateConsumerState<C extends StateController<S>, S extends Object> extend
       ..add(DiagnosticsProperty<bool>('isProcessing', _controller.isProcessing)),
   );
 
-  void _subscribe() => _controller.addListener(_handleStateChanged);
+  void _subscribe() {
+    if (_subscribed) return;
+    _controller.addListener(_handleStateChanged);
+    _subscribed = true;
+  }
 
   void _unsubscribe() {
+    if (!_subscribed) return;
+    _subscribed = false;
     if (_controller.isDisposed) return;
     _controller.removeListener(_handleStateChanged);
   }

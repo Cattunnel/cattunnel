@@ -41,6 +41,12 @@ VpnPluginVpnManagerState StateFromName(const std::string& name) {
     return VPN_PLUGIN_VPN_MANAGER_STATE_DISCONNECTED;
 }
 
+std::string MostVerboseLogLevel(const std::string& a, const std::string& b) {
+    if (a == "trace" || b == "trace") return "trace";
+    if (a == "debug" || b == "debug") return "debug";
+    return "info";
+}
+
 /** "2026-09-28T21:30:00.123456 [error] message", the app's log record format. */
 std::string LocalRecord(const char* level, const std::string& message) {
     g_autoptr(GDateTime) now = g_date_time_new_now_local();
@@ -115,6 +121,17 @@ class Plugin : public std::enable_shared_from_this<Plugin> {
                 fl_event_channel_new(messenger, "vpn_plugin_event_channel_diagnostics", FL_METHOD_CODEC(codec));
         fl_event_channel_set_stream_handlers(
                 diagnostic_channel_, OnDiagnosticListen, OnDiagnosticCancel, this, nullptr);
+        // Where the server given by name was reached with the right certificate (helper event "address").
+        address_channel_ = fl_event_channel_new(messenger, "vpn_plugin_event_channel_addresses", FL_METHOD_CODEC(codec));
+        fl_event_channel_set_stream_handlers(address_channel_, OnAddressListen, OnAddressCancel, this, nullptr);
+        // Where the home server (P2P) answered (helper event "p2p_address"). Never logged.
+        p2p_address_channel_ =
+                fl_event_channel_new(messenger, "vpn_plugin_event_channel_p2p_addresses", FL_METHOD_CODEC(codec));
+        fl_event_channel_set_stream_handlers(
+                p2p_address_channel_, OnP2pAddressListen, OnP2pAddressCancel, this, nullptr);
+        // Per-hop states and failures for a two-hop chain (helper event "hop").
+        hop_channel_ = fl_event_channel_new(messenger, "vpn_plugin_event_channel_hops", FL_METHOD_CODEC(codec));
+        fl_event_channel_set_stream_handlers(hop_channel_, OnHopListen, OnHopCancel, this, nullptr);
     }
 
     ~Plugin() {
@@ -122,6 +139,9 @@ class Plugin : public std::enable_shared_from_this<Plugin> {
         g_clear_object(&query_log_channel_);
         g_clear_object(&failure_channel_);
         g_clear_object(&diagnostic_channel_);
+        g_clear_object(&address_channel_);
+        g_clear_object(&p2p_address_channel_);
+        g_clear_object(&hop_channel_);
     }
 
     /** After construction (needs weak_from_this): the helper connection and the first state. */
@@ -137,6 +157,19 @@ class Plugin : public std::enable_shared_from_this<Plugin> {
                         self->NotifyFailure(event.value("failure", ""));
                     } else if (self && event.value("event", "") == "diagnostic") {
                         self->NotifyDiagnostic(event.value("diagnostic", ""));
+                    } else if (self && event.value("event", "") == "address") {
+                        self->NotifyAddress(event.value("address", ""));
+                    } else if (self && event.value("event", "") == "p2p_address") {
+                        self->NotifyP2pAddress(event.value("address", ""));
+                    } else if (self && event.value("event", "") == "hop") {
+                        const int hop = event.value("hop", 0);
+                        if (hop == 1 || hop == 2) {
+                            if (event.contains("state") && event["state"].is_string()) {
+                                self->NotifyHopState(hop, StateFromName(event["state"].get<std::string>()));
+                            } else if (event.contains("failure") && event["failure"].is_string()) {
+                                self->NotifyHopFailure(hop, event["failure"].get<std::string>());
+                            }
+                        }
                     }
                 },
                 [weak]() {
@@ -180,6 +213,32 @@ class Plugin : public std::enable_shared_from_this<Plugin> {
                 Fail("Can't start the VPN: " + error);
             } else if (!reply->value("ok", false)) {
                 Fail("The helper refused to start the VPN: " + reply->value("error", std::string("unknown error")));
+            }
+        });
+    }
+
+    void StartChain(std::string first_config, std::string config, std::vector<std::string> first_hop_addresses) {
+        worker_->Post([this, first_config = std::move(first_config), config = std::move(config),
+                       first_hop_addresses = std::move(first_hop_addresses)]() {
+            if (auto error = client_->Connect()) {
+                Fail("Can't start the VPN chain: " + *error);
+                return;
+            }
+            Notify(VPN_PLUGIN_VPN_MANAGER_STATE_CONNECTING);
+            const std::string level = MostVerboseLogLevel(vpn_plugin::cli_output::CliLogLevel(first_config),
+                                                          vpn_plugin::cli_output::CliLogLevel(config));
+            Json request = {{"cmd", "start_chain"},
+                            {"first_config", first_config},
+                            {"config", config},
+                            {"first_hop_addresses", first_hop_addresses},
+                            {"log_level", level}};
+            std::string error;
+            auto reply = client_->Request(request, kRequestTimeout, &error);
+            if (!reply) {
+                Fail("Can't start the VPN chain: " + error);
+            } else if (!reply->value("ok", false)) {
+                Fail("The helper refused to start the VPN chain: " +
+                     reply->value("error", std::string("unknown error")));
             }
         });
     }
@@ -240,6 +299,21 @@ class Plugin : public std::enable_shared_from_this<Plugin> {
     void ClearLogs() {
         std::lock_guard<std::mutex> lock(local_mutex_);
         local_records_.clear();
+    }
+
+    /** Active loopback SOCKS5 app proxy from cattunnel-helper, or nullptr if unavailable. */
+    VpnPluginAppProxyInfo* GetAppProxyInfo() {
+        if (state_ != VPN_PLUGIN_VPN_MANAGER_STATE_CONNECTED) return nullptr;
+        if (client_->Connect()) return nullptr;
+        std::string error;
+        auto reply = client_->Request({{"cmd", "app_proxy"}}, kLogsTimeout, &error);
+        if (!reply || !reply->value("active", false)) return nullptr;
+        std::string host = reply->value("host", "");
+        int64_t port = reply->value("port", int64_t{0});
+        std::string user = reply->value("username", "");
+        std::string pass = reply->value("password", "");
+        if (host.empty() || port <= 0 || port > 65535 || user.empty() || pass.empty()) return nullptr;
+        return vpn_plugin_app_proxy_info_new(host.c_str(), port, user.c_str(), pass.c_str());
     }
 
  private:
@@ -309,6 +383,92 @@ class Plugin : public std::enable_shared_from_this<Plugin> {
                 [](gpointer data) { delete static_cast<Update*>(data); });
     }
 
+    /** Any thread: the verified address of the server goes to Dart on the main loop. */
+    void NotifyAddress(std::string address) {
+        struct Update {
+            std::shared_ptr<Plugin> plugin;
+            std::string address;
+        };
+        g_main_context_invoke_full(
+                nullptr, G_PRIORITY_DEFAULT,
+                [](gpointer data) -> gboolean {
+                    auto* update = static_cast<Update*>(data);
+                    if (update->plugin->address_listening_) {
+                        g_autoptr(FlValue) value = fl_value_new_string(update->address.c_str());
+                        fl_event_channel_send(update->plugin->address_channel_, value, nullptr, nullptr);
+                    }
+                    return G_SOURCE_REMOVE;
+                },
+                new Update{shared_from_this(), std::move(address)},
+                [](gpointer data) { delete static_cast<Update*>(data); });
+    }
+
+    /** Any thread: home P2P address goes to Dart on the main loop; never logged. */
+    void NotifyP2pAddress(std::string address) {
+        struct Update {
+            std::shared_ptr<Plugin> plugin;
+            std::string address;
+        };
+        g_main_context_invoke_full(
+                nullptr, G_PRIORITY_DEFAULT,
+                [](gpointer data) -> gboolean {
+                    auto* update = static_cast<Update*>(data);
+                    if (update->plugin->p2p_address_listening_) {
+                        g_autoptr(FlValue) value = fl_value_new_string(update->address.c_str());
+                        fl_event_channel_send(update->plugin->p2p_address_channel_, value, nullptr, nullptr);
+                    }
+                    return G_SOURCE_REMOVE;
+                },
+                new Update{shared_from_this(), std::move(address)},
+                [](gpointer data) { delete static_cast<Update*>(data); });
+    }
+
+    /** Any thread: per-hop state of a chain goes to Dart on the main loop. */
+    void NotifyHopState(int hop, VpnPluginVpnManagerState state) {
+        struct Update {
+            std::shared_ptr<Plugin> plugin;
+            int hop;
+            VpnPluginVpnManagerState state;
+        };
+        g_main_context_invoke_full(
+                nullptr, G_PRIORITY_DEFAULT,
+                [](gpointer data) -> gboolean {
+                    auto* update = static_cast<Update*>(data);
+                    if (update->plugin->hop_listening_) {
+                        g_autoptr(FlValue) map = fl_value_new_map();
+                        fl_value_set_string_take(map, "hop", fl_value_new_int(update->hop));
+                        fl_value_set_string_take(map, "state", fl_value_new_int(update->state));
+                        fl_event_channel_send(update->plugin->hop_channel_, map, nullptr, nullptr);
+                    }
+                    return G_SOURCE_REMOVE;
+                },
+                new Update{shared_from_this(), hop, state},
+                [](gpointer data) { delete static_cast<Update*>(data); });
+    }
+
+    /** Any thread: per-hop failure of a chain goes to Dart on the main loop. */
+    void NotifyHopFailure(int hop, std::string failure) {
+        struct Update {
+            std::shared_ptr<Plugin> plugin;
+            int hop;
+            std::string failure;
+        };
+        g_main_context_invoke_full(
+                nullptr, G_PRIORITY_DEFAULT,
+                [](gpointer data) -> gboolean {
+                    auto* update = static_cast<Update*>(data);
+                    if (update->plugin->hop_listening_) {
+                        g_autoptr(FlValue) map = fl_value_new_map();
+                        fl_value_set_string_take(map, "hop", fl_value_new_int(update->hop));
+                        fl_value_set_string_take(map, "failure", fl_value_new_string(update->failure.c_str()));
+                        fl_event_channel_send(update->plugin->hop_channel_, map, nullptr, nullptr);
+                    }
+                    return G_SOURCE_REMOVE;
+                },
+                new Update{shared_from_this(), hop, std::move(failure)},
+                [](gpointer data) { delete static_cast<Update*>(data); });
+    }
+
     static FlMethodErrorResponse* OnDiagnosticListen(FlEventChannel*, FlValue*, gpointer user_data) {
         static_cast<Plugin*>(user_data)->diagnostic_listening_ = true;
         return nullptr;
@@ -316,6 +476,36 @@ class Plugin : public std::enable_shared_from_this<Plugin> {
 
     static FlMethodErrorResponse* OnDiagnosticCancel(FlEventChannel*, FlValue*, gpointer user_data) {
         static_cast<Plugin*>(user_data)->diagnostic_listening_ = false;
+        return nullptr;
+    }
+
+    static FlMethodErrorResponse* OnAddressListen(FlEventChannel*, FlValue*, gpointer user_data) {
+        static_cast<Plugin*>(user_data)->address_listening_ = true;
+        return nullptr;
+    }
+
+    static FlMethodErrorResponse* OnAddressCancel(FlEventChannel*, FlValue*, gpointer user_data) {
+        static_cast<Plugin*>(user_data)->address_listening_ = false;
+        return nullptr;
+    }
+
+    static FlMethodErrorResponse* OnP2pAddressListen(FlEventChannel*, FlValue*, gpointer user_data) {
+        static_cast<Plugin*>(user_data)->p2p_address_listening_ = true;
+        return nullptr;
+    }
+
+    static FlMethodErrorResponse* OnP2pAddressCancel(FlEventChannel*, FlValue*, gpointer user_data) {
+        static_cast<Plugin*>(user_data)->p2p_address_listening_ = false;
+        return nullptr;
+    }
+
+    static FlMethodErrorResponse* OnHopListen(FlEventChannel*, FlValue*, gpointer user_data) {
+        static_cast<Plugin*>(user_data)->hop_listening_ = true;
+        return nullptr;
+    }
+
+    static FlMethodErrorResponse* OnHopCancel(FlEventChannel*, FlValue*, gpointer user_data) {
+        static_cast<Plugin*>(user_data)->hop_listening_ = false;
         return nullptr;
     }
 
@@ -364,9 +554,15 @@ class Plugin : public std::enable_shared_from_this<Plugin> {
     FlEventChannel* query_log_channel_ = nullptr;
     FlEventChannel* failure_channel_ = nullptr;
     FlEventChannel* diagnostic_channel_ = nullptr;
+    FlEventChannel* address_channel_ = nullptr;
+    FlEventChannel* p2p_address_channel_ = nullptr;
+    FlEventChannel* hop_channel_ = nullptr;
     bool listening_ = false;
     bool failure_listening_ = false;
     bool diagnostic_listening_ = false;
+    bool address_listening_ = false;
+    bool p2p_address_listening_ = false;
+    bool hop_listening_ = false;
     std::deque<VpnPluginVpnManagerState> pending_;
     VpnPluginVpnManagerState state_ = VPN_PLUGIN_VPN_MANAGER_STATE_DISCONNECTED;
 
@@ -415,6 +611,27 @@ static VpnPluginIVpnManagerStartResponse* handle_start(const gchar* config, gpoi
     return vpn_plugin_i_vpn_manager_start_response_new();
 }
 
+static VpnPluginIVpnManagerStartChainResponse* handle_start_chain(const gchar* first_config,
+                                                                  const gchar* config,
+                                                                  FlValue* first_hop_addresses,
+                                                                  gpointer user_data) {
+    std::vector<std::string> addresses;
+    if (first_hop_addresses != nullptr && fl_value_get_type(first_hop_addresses) == FL_VALUE_TYPE_LIST) {
+        const size_t length = fl_value_get_length(first_hop_addresses);
+        addresses.reserve(length);
+        for (size_t i = 0; i < length; ++i) {
+            FlValue* item = fl_value_get_list_value(first_hop_addresses, i);
+            if (item != nullptr && fl_value_get_type(item) == FL_VALUE_TYPE_STRING) {
+                addresses.emplace_back(fl_value_get_string(item));
+            }
+        }
+    }
+    impl_of(user_data)->StartChain(first_config != nullptr ? first_config : "",
+                                   config != nullptr ? config : "",
+                                   std::move(addresses));
+    return vpn_plugin_i_vpn_manager_start_chain_response_new();
+}
+
 static VpnPluginIVpnManagerStopResponse* handle_stop(gpointer user_data) {
     impl_of(user_data)->Stop();
     return vpn_plugin_i_vpn_manager_stop_response_new();
@@ -439,13 +656,20 @@ static VpnPluginIVpnManagerClearLogsResponse* handle_clear_logs(gpointer user_da
     return vpn_plugin_i_vpn_manager_clear_logs_response_new();
 }
 
+static VpnPluginIVpnManagerGetAppProxyInfoResponse* handle_get_app_proxy_info(gpointer user_data) {
+    g_autoptr(VpnPluginAppProxyInfo) info = impl_of(user_data)->GetAppProxyInfo();
+    return vpn_plugin_i_vpn_manager_get_app_proxy_info_response_new(info);
+}
+
 static const VpnPluginIVpnManagerVTable kVpnManagerVTable = {
         handle_start,
+        handle_start_chain,
         handle_stop,
         handle_update_configuration,
         handle_get_current_state,
         handle_export_logs,
         handle_clear_logs,
+        handle_get_app_proxy_info,
 };
 
 void vpn_plugin_register_with_registrar(FlPluginRegistrar* registrar) {

@@ -16,6 +16,7 @@ import 'package:trusttunnel/feature/settings/app_logging/widgets/scope/app_loggi
 import 'package:trusttunnel/feature/settings/app_logging/widgets/scope/app_logging_scope_controller.dart';
 import 'package:trusttunnel/feature/support/desktop_report.dart';
 import 'package:trusttunnel/feature/support/detailed_log.dart';
+import 'package:trusttunnel/feature/support/windows_environment_check.dart';
 import 'package:trusttunnel/feature/vpn/domain/anti_dpi_auto.dart';
 import 'package:trusttunnel/feature/vpn/domain/connection_doctor.dart';
 import 'package:trusttunnel/feature/vpn/domain/net_diagnostics.dart';
@@ -157,6 +158,7 @@ abstract final class ProblemReport {
     String? d(String key) => device[key]?.toString();
     final android = defaultTargetPlatform == TargetPlatform.android;
     final adapters = android ? null : await _orNull(_adapterNames);
+    final windowsEnv = Platform.isWindows ? await WindowsEnvironmentCheck.run() : const <String>[];
     final now = DateTime.now();
     final lines = <String>[
       'CatTunnel ${package.version} (${package.buildNumber})${engineVersion == null ? '' : ', engine ${engineVersion.trim()}'}',
@@ -177,6 +179,7 @@ abstract final class ProblemReport {
         // Names only (no addresses): another VPN or a virtual switch here
         // explains a lot of "doesn't connect".
         'Adapters: ${adapters == null || adapters.isEmpty ? '?' : adapters.join(', ')}',
+        ...windowsEnv,
       ],
       'VPN: ${vpnState.name}${diagnosis == null ? '' : ', Marsik: $diagnosis'}',
       'Network name: $network',
@@ -269,12 +272,19 @@ abstract final class ProblemReport {
     text
         .replaceAll(RegExp(r'AGE-SECRET-KEY-1[0-9A-Z]+'), 'AGE-SECRET-KEY-<cut>')
         .replaceAll(RegExp(r'tt://\S+'), 'tt://<cut>')
-        .replaceAll(
+        .replaceAllMapped(
+          RegExp(
+            r'((?:proxy-)?authorization["\x27]?\s*[:=]\s*["\x27]?(?:bearer|basic)\s+)[^\s"\x27,}]+',
+            caseSensitive: false,
+          ),
+          (m) => '${m[1]}<cut>',
+        )
+        .replaceAllMapped(
           RegExp(
             r'''((?:password|passwd|username|user|login|token|secret|key)["']?\s*[:=]\s*["']?)[^\s"',}]+''',
             caseSensitive: false,
           ),
-          r'$1<cut>',
+          (m) => '${m[1]}<cut>',
         )
         .replaceAllMapped(
           RegExp(r'(https?://[^\s/]+)(/[^\s]*)'),

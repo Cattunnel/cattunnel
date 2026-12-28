@@ -16,6 +16,9 @@ enum DoctorAction {
   /// The problem report, addressed to whoever runs the server.
   messageAdmin,
 
+  /// Switch an HTTP/3 (QUIC) key to standard CONNECT (HTTP/2).
+  switchToStandardConnect,
+
   /// Nothing to press: waiting is the answer (a frozen address).
   none,
 }
@@ -36,6 +39,7 @@ abstract final class ConnectionDoctor {
     DiagnosisVerdict.networkCuts ||
     DiagnosisVerdict.serverTimeout ||
     DiagnosisVerdict.serverRefused ||
+    DiagnosisVerdict.portBlocked ||
     DiagnosisVerdict.tlsBlocked ||
     DiagnosisVerdict.trafficBlocked ||
     DiagnosisVerdict.addressFrozen => true,
@@ -46,6 +50,16 @@ abstract final class ConnectionDoctor {
     DiagnosisVerdict.keysUpdated ||
     DiagnosisVerdict.keysRejected ||
     DiagnosisVerdict.bypassNeeded ||
+    DiagnosisVerdict.foreignServer ||
+    DiagnosisVerdict.dnsSilent ||
+    DiagnosisVerdict.dnsLying ||
+    DiagnosisVerdict.dnsNoSavedAddress ||
+    DiagnosisVerdict.sniBlocked ||
+    DiagnosisVerdict.udpBlocked ||
+    DiagnosisVerdict.p2pOffline ||
+    DiagnosisVerdict.p2pNoService ||
+    DiagnosisVerdict.p2pNoPath ||
+    DiagnosisVerdict.p2pNoAnswer ||
     DiagnosisVerdict.inconclusive => false,
   };
 
@@ -56,11 +70,20 @@ abstract final class ConnectionDoctor {
     DiagnosisVerdict.clockWrong when systemSettings => DoctorAction.dateSettings,
     // The desktop has no screen to send to; the text says what to change.
     DiagnosisVerdict.clockWrong => DoctorAction.retry,
-    DiagnosisVerdict.accessEnded || DiagnosisVerdict.keysRejected => DoctorAction.messageAdmin,
+    DiagnosisVerdict.accessEnded ||
+    DiagnosisVerdict.keysRejected ||
+    DiagnosisVerdict.foreignServer ||
+    DiagnosisVerdict.inconclusive => DoctorAction.messageAdmin,
+    DiagnosisVerdict.udpBlocked => DoctorAction.switchToStandardConnect,
     // Every new attempt extends the freeze.
     DiagnosisVerdict.addressFrozen => DoctorAction.none,
-    // Reconnects by itself with the new keys.
-    DiagnosisVerdict.keysUpdated => DoctorAction.none,
+    // Reconnects / resolved by itself.
+    DiagnosisVerdict.keysUpdated ||
+    DiagnosisVerdict.dnsSilent ||
+    DiagnosisVerdict.dnsLying ||
+    DiagnosisVerdict.sniBlocked ||
+    DiagnosisVerdict.dnsNoSavedAddress ||
+    DiagnosisVerdict.portBlocked => DoctorAction.none,
     _ => DoctorAction.retry,
   };
 }

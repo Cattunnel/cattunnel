@@ -28,6 +28,10 @@ class AppLogger extends Logger {
     LogTrace? trace,
     List<String>? additionalTags,
   }) {
+    if (level.severity < listenableLevel.severity) {
+      return;
+    }
+
     final sanitizedMessage = sanitizer.sanitize<String>(message) ?? '';
     final sanitizedError = sanitizer.sanitizeError(error);
     final sanitizedStackTrace = sanitizer.sanitizeStackTrace(stackTrace);

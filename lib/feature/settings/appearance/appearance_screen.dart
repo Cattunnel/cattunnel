@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:trusttunnel/common/extensions/context_extensions.dart';
 import 'package:trusttunnel/common/localization/localization.dart';
 import 'package:trusttunnel/common/theme/appearance_preferences.dart';
+import 'package:trusttunnel/feature/settings/appearance/widgets/cozy_background_section.dart';
 import 'package:trusttunnel/feature/settings/appearance/widgets/style_carousel.dart';
 import 'package:trusttunnel/widgets/common/custom_radio_list_tile.dart';
 import 'package:trusttunnel/widgets/custom_app_bar.dart';
@@ -22,6 +23,9 @@ class AppearanceScreen extends StatefulWidget {
     AppStyle.y2k => context.ln.appearanceStyleY2k,
     AppStyle.aero => context.ln.appearanceStyleAero,
     AppStyle.cityPop => context.ln.appearanceStyleCityPop,
+    AppStyle.aero2 => context.ln.appearanceStyleAero2,
+    AppStyle.radio => context.ln.appearanceStyleRadio,
+    AppStyle.train => context.ln.appearanceStyleTrain,
   };
 
   static String _themeName(BuildContext context, ThemeMode mode) => switch (mode) {
@@ -67,6 +71,11 @@ class _AppearanceScreenState extends State<AppearanceScreen> {
                 ),
               ),
               const SizedBox(height: 8),
+              if (AppearancePreferences.style.value == AppStyle.cozy) ...[
+                const Divider(),
+                _SectionTitle(context.ln.appearanceBackground),
+                CozyBackgroundSection(preferences: preferences),
+              ],
               const Divider(),
               _SectionTitle(context.ln.appearanceTheme),
               for (final mode in ThemeMode.values)

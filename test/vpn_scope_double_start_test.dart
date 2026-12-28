@@ -16,8 +16,10 @@ import 'package:trusttunnel/di/model/repository_factory.dart';
 import 'package:trusttunnel/di/widgets/dependency_scope.dart';
 import 'package:trusttunnel/feature/vpn/models/vpn_controller.dart';
 import 'package:trusttunnel/feature/vpn/widgets/vpn_scope.dart';
+import 'package:vpn_plugin/models/chain_hop_event.dart';
 import 'package:vpn_plugin/models/connect_failure.dart';
 import 'package:vpn_plugin/models/net_diagnostic.dart';
+import 'package:vpn_plugin/platform_api.g.dart' as p;
 
 class _CountingVpnRepository implements VpnRepository {
   int starts = 0;
@@ -31,6 +33,22 @@ class _CountingVpnRepository implements VpnRepository {
     starts++;
   }
 
+  @override
+  Future<void> startChain({
+    required Server firstServer,
+    List<String> firstHopAddresses = const [],
+    required Server server,
+    bool secondHopPadOff = false,
+    required RoutingProfile routingProfile,
+    required List<String> excludedRoutes,
+    required VpnConfigurationLogLevel logLevel,
+  }) async {}
+  @override
+  Stream<String> get p2pAddresses => const Stream<String>.empty();
+  @override
+  Stream<ChainHopState> get hopStates => const Stream<ChainHopState>.empty();
+  @override
+  Stream<ChainHopFailure> get hopFailures => const Stream<ChainHopFailure>.empty();
   @override
   Future<Stream<VpnState>> listenToStates() async => const Stream<VpnState>.empty();
   @override
@@ -52,6 +70,8 @@ class _CountingVpnRepository implements VpnRepository {
   Stream<int> get tunnelPings => const Stream<int>.empty();
   @override
   Future<VpnState> requestState() async => VpnState.disconnected;
+  @override
+  Future<p.AppProxyInfo?> getAppProxyInfo() async => null;
   @override
   Future<void> stop() async {
     // The engine's stop takes a moment: the second call of a switch arrives meanwhile.

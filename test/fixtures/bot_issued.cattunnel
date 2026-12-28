@@ -1,0 +1,11 @@
+{
+ "base": [
+  "https://www.example.org"
+ ],
+ "code": "bot-test-code-123",
+ "issued": 1798065376,
+ "key": "MCowBQYDK2VwAyEAwbrnP8f3t9SjK2kE3iGC20+n7JYnMJXSF2rRvuXjNPw=",
+ "name": "Тест",
+ "payload": "eyJiYXNlIjpbImh0dHBzOi8vd3d3LmV4YW1wbGUub3JnIl0sImNvZGUiOiJib3QtdGVzdC1jb2RlLTEyMyIsImlzc3VlZCI6MTc5ODA2NTM3NiwibmFtZSI6ItCi0LXRgdGCIn0=",
+ "sig": "tMK4IZXmqYAOeF7EuDunsK2M1NlffoXH4ah0lvVIhLF9x9LNTTwC3qkiSPz/PZ0hjDNXiTQLtnPKi1rAov54Cg=="
+}

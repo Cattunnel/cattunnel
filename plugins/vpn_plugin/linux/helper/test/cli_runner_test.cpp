@@ -71,5 +71,42 @@ TEST(CliRunner, FailureTagsAreCollected) {
     EXPECT_TRUE(cli.TakeFailures().empty());
 }
 
+TEST(CliRunner, AddressesOfPeopleAreNotLogged) {
+    CliRunner cli({"/nonexistent", "/tmp", ""});
+    cli.OnLine("P2P_ADDRESS 192.0.2.7:41000");
+    cli.OnLine("24.12.2026 21:06:15.073812 INFO  [1] TRUSTTUNNEL_CLIENT report_endpoint_address: "
+               "ENDPOINT_ADDRESS 192.0.2.8:443");
+    EXPECT_EQ(cli.TakeP2pAddresses(), std::vector<std::string>{"192.0.2.7:41000"});
+    EXPECT_EQ(cli.TakeAddresses(), std::vector<std::string>{"192.0.2.8:443"});
+    EXPECT_TRUE(cli.Records(50).empty());
+}
+
+TEST(CliRunner, CapturesAppProxyWithoutLoggingCredentialsAndClearsOnDisconnect) {
+    CliRunner cli({"/nonexistent", "/tmp", ""});
+    EXPECT_FALSE(cli.app_proxy().has_value());
+
+    cli.OnLine("APP_PROXY host=127.0.0.1 port=43210 user=cattunnel-app pass=supersecret1234");
+    ASSERT_TRUE(cli.app_proxy().has_value());
+    EXPECT_EQ(cli.app_proxy()->host, "127.0.0.1");
+    EXPECT_EQ(cli.app_proxy()->port, 43210);
+    EXPECT_EQ(cli.app_proxy()->username, "cattunnel-app");
+    EXPECT_EQ(cli.app_proxy()->password, "supersecret1234");
+
+    // Credentials must never enter in-memory log records.
+    for (const auto& rec : cli.Records(50)) {
+        EXPECT_EQ(rec.find("supersecret1234"), std::string::npos);
+        EXPECT_EQ(rec.find("APP_PROXY"), std::string::npos);
+    }
+
+    cli.OnLine("APP_PROXY off");
+    EXPECT_FALSE(cli.app_proxy().has_value());
+
+    cli.OnLine("APP_PROXY host=127.0.0.1 port=43211 user=cattunnel-app pass=anothersecret");
+    ASSERT_TRUE(cli.app_proxy().has_value());
+    cli.OnLine("x raise_state: [0] VPN_SS_CONNECTING");
+    cli.OnLine("x raise_state: [0] VPN_SS_DISCONNECTED");
+    EXPECT_FALSE(cli.app_proxy().has_value());
+}
+
 }  // namespace
 }  // namespace cattunnel_helper

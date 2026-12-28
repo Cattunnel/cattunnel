@@ -7,6 +7,7 @@ import 'package:trusttunnel/common/logging/observers/logging_navigator_observer.
 import 'package:trusttunnel/common/router/app_route.dart';
 import 'package:trusttunnel/common/router/app_routes.dart';
 import 'package:trusttunnel/common/theme/aero_theme.dart';
+import 'package:trusttunnel/common/theme/appearance_preferences.dart';
 import 'package:trusttunnel/common/theme/y2k_theme.dart';
 import 'package:trusttunnel/common/utils/navigation_utils.dart';
 import 'package:trusttunnel/data/model/server_data.dart';
@@ -25,6 +26,8 @@ import 'package:trusttunnel/feature/settings/settings/settings_screen.dart';
 import 'package:trusttunnel/widgets/aero/aero_navigation_bar.dart';
 import 'package:trusttunnel/widgets/aero/aero_widgets.dart';
 import 'package:trusttunnel/widgets/common/scaffold_messenger_provider.dart';
+import 'package:trusttunnel/widgets/scenes/plate_navigation_bar.dart';
+import 'package:trusttunnel/widgets/scenes/plate_style.dart';
 import 'package:trusttunnel/widgets/y2k/y2k_navigation_bar.dart';
 import 'package:trusttunnel/widgets/y2k/y2k_widgets.dart';
 
@@ -87,37 +90,58 @@ class _NavigationScreenState extends State<NavigationScreen> {
   Color get _aeroTop => AeroScene.of(AeroClock.phase.value).top;
 
   @override
-  Widget build(BuildContext context) => LogsManagerScope(
-    child: TrayMenuScope(
-      onRouteRequested: _openRouteFromTray,
-      child: ColoredBox(
-        color: context.isY2k ? Y2kColors.ink : (context.isAero ? _aeroTop : context.colors.background),
-        child: SafeArea(
-          right: false,
-          bottom: false,
-          left: false,
-          child: Scaffold(
-            primary: false,
-            // Аэро: the pages' landscape runs on under the floating glass bar.
-            extendBody: context.isAero,
-            backgroundColor: context.isY2k
-                ? Y2kColors.ink
-                : (context.isAero ? AeroScene.of(AeroClock.phase.value).ground : context.colors.backgroundSystem),
+  Widget build(BuildContext context) => ListenableBuilder(
+    listenable: AppearancePreferences.cozyBackgroundListenable,
+    builder: (context, _) {
+      final cozyBg = AppearancePreferences.hasCozyBackground;
+
+      return LogsManagerScope(
+        child: TrayMenuScope(
+          onRouteRequested: _openRouteFromTray,
+          child: ColoredBox(
+            color: context.isY2k ? Y2kColors.ink : (context.isAero ? _aeroTop : context.colors.background),
+            child: SafeArea(
+              // The picture styles run on under the status bar.
+              top: !context.isPlate,
+              right: false,
+              bottom: false,
+              left: false,
+              child: Scaffold(
+                primary: false,
+                // Аэро: the pages' landscape runs on under the floating glass bar.
+                extendBody: context.isAero || context.plateLook == PlateLook.aero2,
+                backgroundColor: context.isY2k
+                    ? Y2kColors.ink
+                    : (context.isAero
+                          ? AeroScene.of(AeroClock.phase.value).ground
+                          : (cozyBg ? Colors.transparent : context.colors.backgroundSystem)),
             body: SafeArea(
               top: false,
-              bottom: !context.isAero,
+              bottom: !context.isAero && context.plateLook != PlateLook.aero2,
               child: context.isMobileBreakpoint
                   ? _getContent()
                   : Row(
-                      crossAxisAlignment: CrossAxisAlignment.start,
+                      crossAxisAlignment: context.isPlate ? CrossAxisAlignment.stretch : CrossAxisAlignment.start,
                       children: [
                         ValueListenableBuilder(
                           valueListenable: _selectedTabNotifier,
-                          builder: (context, index, _) => CustomNavigationRail(
-                            selectedIndex: index,
-                            onDestinationSelected: _onDestinationSelected,
-                            destinations: NavigationUtils.getNavigationRailDestinations(context),
-                          ),
+                          builder: (context, index, _) => context.isPlate
+                              ? PlateNavigationRail(
+                                  selectedIndex: index,
+                                  onDestinationSelected: _onDestinationSelected,
+                                  destinations: [
+                                    for (final d in NavigationUtils.getDestinations(context))
+                                      (d['icon']! as IconData, d['label'].toString()),
+                                  ],
+                                )
+                              : SafeArea(
+                                  right: false,
+                                  child: CustomNavigationRail(
+                                    selectedIndex: index,
+                                    onDestinationSelected: _onDestinationSelected,
+                                    destinations: NavigationUtils.getNavigationRailDestinations(context),
+                                  ),
+                                ),
                         ),
                         Expanded(
                           child: _getContent(),
@@ -128,7 +152,16 @@ class _NavigationScreenState extends State<NavigationScreen> {
             bottomNavigationBar: context.isMobileBreakpoint
                 ? ValueListenableBuilder(
                     valueListenable: _selectedTabNotifier,
-                    builder: (context, index, _) => context.isAero
+                    builder: (context, index, _) => context.isPlate
+                        ? PlateNavigationBar(
+                            selectedIndex: index,
+                            onDestinationSelected: _onDestinationSelected,
+                            destinations: [
+                              for (final d in NavigationUtils.getDestinations(context))
+                                (d['icon']! as IconData, d['label'].toString()),
+                            ],
+                          )
+                        : context.isAero
                         ? AeroNavigationBar(
                             selectedIndex: index,
                             onDestinationSelected: _onDestinationSelected,
@@ -159,6 +192,8 @@ class _NavigationScreenState extends State<NavigationScreen> {
         ),
       ),
     ),
+  );
+    },
   );
 
   // TODO: Make navigator works with deeplink in right way

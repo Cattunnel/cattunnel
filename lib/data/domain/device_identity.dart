@@ -8,6 +8,7 @@ import 'package:ffi/ffi.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 import 'package:path_provider/path_provider.dart';
+import 'package:trusttunnel/common/utils/private_file_writer.dart';
 import 'package:trusttunnel/data/domain/device_model.dart';
 import 'package:win32/win32.dart';
 
@@ -82,12 +83,7 @@ class DeviceIdentity {
       id = _newUuid();
       final data = jsonEncode({'key': privateKey, 'id': id});
       final locked = await _lock(Uint8List.fromList(utf8.encode(data)));
-      final tmp = File('${file.path}.tmp');
-      await tmp.writeAsBytes(locked, flush: true);
-      if (Platform.isLinux || Platform.isMacOS) {
-        await Process.run('chmod', ['600', tmp.path]);
-      }
-      await tmp.rename(file.path);
+      await writePrivateFileAtomically(file, locked);
     }
 
     final publicKey = await _publicKeyOf(privateKey);

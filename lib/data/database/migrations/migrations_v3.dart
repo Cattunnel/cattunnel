@@ -1,5 +1,4 @@
 import 'package:drift/drift.dart';
-import 'package:trusttunnel/data/database/app_database.dart';
 import 'package:trusttunnel/data/database/migrations/migrations.dart';
 
 class MigrationsV3 implements Migrations {
@@ -9,32 +8,25 @@ class MigrationsV3 implements Migrations {
 
   @override
   Future<void> migrate(GeneratedDatabase db, Migrator m) async {
-    await m.addColumn(Servers(db), Servers(db).customSni);
+    await db.addColumnsIfMissing(m, 'servers', const ['custom_sni']);
 
-    final serversWithSni =
-        await (db.select(Servers(db))..where(
-              (s) => s.domain.contains(_sniDivider),
-            ))
-            .get();
+    final rows = await db
+        .customSelect(
+          'SELECT id, domain FROM servers WHERE domain LIKE ?',
+          variables: [Variable.withString('%$_sniDivider%')],
+        )
+        .get();
 
-    final List<Server> updatingRows = [];
-
-    for (final server in serversWithSni) {
-      final parts = server.domain.split(_sniDivider);
+    for (final row in rows) {
+      final parts = row.read<String>('domain').split(_sniDivider);
       if (parts.length != 2) {
         continue;
       }
 
-      updatingRows.add(
-        server.copyWith(
-          customSni: Value(parts[0]),
-          domain: parts[1],
-        ),
+      await db.customStatement(
+        'UPDATE servers SET custom_sni = ?, domain = ? WHERE id = ?',
+        [parts[0], parts[1], row.read<int>('id')],
       );
     }
-
-    await db.batch(
-      (batch) => batch.replaceAll(Servers(db), updatingRows),
-    );
   }
 }

@@ -4,15 +4,20 @@ import 'package:trusttunnel/common/assets/asset_icons.dart';
 import 'package:trusttunnel/common/extensions/context_extensions.dart';
 import 'package:trusttunnel/common/localization/localization.dart';
 import 'package:trusttunnel/common/router/app_routes.dart';
+import 'package:trusttunnel/data/model/active_target.dart';
+import 'package:trusttunnel/data/model/chain.dart';
 import 'package:trusttunnel/data/model/server.dart';
 import 'package:trusttunnel/data/model/server_data.dart';
 import 'package:trusttunnel/data/model/server_group_settings.dart';
 import 'package:trusttunnel/data/model/server_sort_option.dart';
 import 'package:trusttunnel/data/model/subscription_data.dart';
+import 'package:trusttunnel/data/model/vpn_state.dart';
 import 'package:trusttunnel/feature/companion/widgets/cat_companion.dart';
 import 'package:trusttunnel/feature/companion/widgets/cat_petting_dialog.dart';
+import 'package:trusttunnel/feature/server/chains/widgets/chain_editor_screen.dart';
 import 'package:trusttunnel/feature/server/server_details/widgets/server_details_popup.dart';
 import 'package:trusttunnel/feature/server/servers/controller/server_latency_controller.dart';
+import 'package:trusttunnel/feature/server/servers/domain/server_connection_actions.dart';
 import 'package:trusttunnel/feature/server/servers/domain/server_groups.dart';
 import 'package:trusttunnel/feature/server/servers/domain/server_sorting.dart';
 import 'package:trusttunnel/feature/server/servers/widget/add_server_flow.dart';
@@ -22,10 +27,13 @@ import 'package:trusttunnel/feature/server/servers/widget/scope/servers_scope.da
 import 'package:trusttunnel/feature/server/servers/widget/scope/servers_scope_aspect.dart';
 import 'package:trusttunnel/feature/server/servers/widget/server_sort_sheet.dart';
 import 'package:trusttunnel/feature/server/servers/widget/servers_card.dart';
+import 'package:trusttunnel/feature/server/servers/widget/servers_card_connection_button.dart';
 import 'package:trusttunnel/feature/server/servers/widget/servers_empty_placeholder.dart';
 import 'package:trusttunnel/feature/server/servers/widget/subscription_servers_group.dart';
 import 'package:trusttunnel/feature/vpn/widgets/vpn_badge_hint.dart';
+import 'package:trusttunnel/feature/vpn/widgets/vpn_scope.dart';
 import 'package:trusttunnel/widgets/buttons/custom_floating_action_button.dart';
+import 'package:trusttunnel/widgets/common/custom_list_tile_separated.dart';
 import 'package:trusttunnel/widgets/common/scaffold_messenger_provider.dart';
 import 'package:trusttunnel/widgets/custom_app_bar.dart';
 import 'package:trusttunnel/widgets/scaffold_wrapper.dart';
@@ -44,6 +52,7 @@ class ServersScreenView extends StatefulWidget {
 
 class _ServersScreenViewState extends State<ServersScreenView> {
   late List<Server> _servers;
+  late List<Chain> _chains;
   late final GlobalKey<ScaffoldMessengerState> _scaffoldMessengerKey;
   ServerSortOption _sortOption = ServerSortOption.origin;
   List<SubscriptionData> _subscriptions = [];
@@ -55,6 +64,7 @@ class _ServersScreenViewState extends State<ServersScreenView> {
     super.initState();
     final initialController = ServersScope.controllerOf(context, listen: false);
     _servers = initialController.servers;
+    _chains = initialController.chains;
     _scaffoldMessengerKey = GlobalKey<ScaffoldMessengerState>();
     context.repositoryFactory.serverSortPreferenceRepository.getValue().then((value) {
       if (mounted) {
@@ -75,10 +85,12 @@ class _ServersScreenViewState extends State<ServersScreenView> {
   void didChangeDependencies() {
     super.didChangeDependencies();
 
-    _servers = ServersScope.controllerOf(
+    final scope = ServersScope.controllerOf(
       context,
       aspect: ServersScopeAspect.servers,
-    ).servers;
+    );
+    _servers = scope.servers;
+    _chains = scope.chains;
   }
 
   Future<void> _fetchSubscriptions() async {
@@ -113,7 +125,7 @@ class _ServersScreenViewState extends State<ServersScreenView> {
               ),
             ],
           ),
-          body: sortedServers.isEmpty
+          body: sortedServers.isEmpty && _chains.isEmpty
               ? const ServersEmptyPlaceholder()
               // Bottom padding clears the floating small "actions" button +
               // the extended "Add servers" button stacked above it, so the
@@ -122,11 +134,24 @@ class _ServersScreenViewState extends State<ServersScreenView> {
                   padding: const EdgeInsets.only(bottom: 140),
                   children: [
                     const VpnBadgeHint(padding: EdgeInsets.fromLTRB(16, 12, 16, 4)),
+                    for (final chain in _chains) ...[
+                      _ChainListCard(
+                        chain: chain,
+                        target: ServersScope.controllerOf(context, listen: false).resolveChain(chain),
+                        onEdit: () async {
+                          await context.push(ChainEditorScreen(existing: chain));
+                          if (context.mounted) {
+                            ServersScope.controllerOf(context, listen: false).fetchServers();
+                          }
+                        },
+                      ),
+                      const Divider(),
+                    ],
                     ..._buildSections(sortedServers),
                   ],
                 ),
           floatingActionButtonLocation: FloatingActionButtonLocation.centerFloat,
-          floatingActionButton: sortedServers.isEmpty
+          floatingActionButton: sortedServers.isEmpty && _chains.isEmpty
               ? null
               : Builder(
                   builder: (context) => SizedBox(
@@ -318,4 +343,60 @@ class _ServersActionsButton extends StatelessWidget {
     icon: AssetIcons.sort,
     onPressed: onSort,
   );
+}
+
+class _ChainListCard extends StatelessWidget {
+  final Chain chain;
+  final ChainTarget target;
+  final VoidCallback onEdit;
+
+  const _ChainListCard({
+    required this.chain,
+    required this.target,
+    required this.onEdit,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final vpnState = VpnScope.vpnControllerOf(context).state;
+    final selectedChain = ServersScope.controllerOf(
+      context,
+      aspect: ServersScopeAspect.selectedServer,
+    ).selectedChain;
+    final isSelected = selectedChain?.id == chain.id;
+    final effectiveState = isSelected ? vpnState : VpnState.disconnected;
+
+    final title = '${target.firstHopDisplayName} > ${target.secondHopDisplayName}';
+    final missing = target.missingServerName;
+    final subtitle = missing != null
+        ? context.ln.chainServerMissing(missing)
+        : context.ln.chainSubtitleExit(target.secondHopDisplayName);
+
+    return CustomListTileSeparated(
+      key: ValueKey('server-list-chain-${chain.id}'),
+      title: title,
+      titleStyle: context.textTheme.titleSmall,
+      subtitle: subtitle,
+      onTileTap: onEdit,
+      trailing: ServersCardConnectionButton(
+        vpnManagerState: effectiveState,
+        serverId: 'chain:${chain.id}',
+        onPressed: () {
+          if (!target.isReady) {
+            onEdit();
+            return;
+          }
+          if (isSelected) {
+            if (effectiveState != VpnState.disconnected) {
+              ServerConnectionActions.disconnect(context);
+            } else {
+              ServerConnectionActions.connectChain(context, target);
+            }
+          } else {
+            ServersScope.controllerOf(context, listen: false).pickChain(chain.id);
+          }
+        },
+      ),
+    );
+  }
 }

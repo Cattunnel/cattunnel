@@ -1,4 +1,6 @@
 import 'package:flutter_test/flutter_test.dart';
+import 'package:trusttunnel/common/logging/enum/logging_security_type.dart';
+import 'package:trusttunnel/common/logging/sanitizer/trust_tunnel_sensitive_data_sanitizer.dart';
 import 'package:trusttunnel/feature/support/problem_report.dart';
 
 void main() {
@@ -37,5 +39,42 @@ void main() {
 
     expect(out, isNot(contains('aa:bb:cc:dd:ee:ff')));
     expect(out, isNot(contains('00:11:22:33:44:55')));
+  });
+
+  test('report sanitizer cuts Authorization Bearer and Basic headers', () {
+    final out = ProblemReport.sanitize(
+      'Authorization: Bearer eyJhbGciOi.secret.tok\n'
+      'Authorization: Basic dXNlcjpwYXNz\n'
+      'Proxy-Authorization: Basic cHJveHk6c2VjcmV0\n',
+    );
+    expect(out, isNot(contains('eyJhbGciOi.secret.tok')));
+    expect(out, isNot(contains('dXNlcjpwYXNz')));
+    expect(out, isNot(contains('cHJveHk6c2VjcmV0')));
+    expect(out, contains('Bearer <cut>'));
+    expect(out, contains('Basic <cut>'));
+  });
+
+  test('log sanitizer always masks CatTail, P2P, token, secret, authorization keys', () {
+    final out = const TrustTunnelSensitiveDataSanitizer().sanitizePayload(
+      'cattail_key=ctSecret1\n'
+      'cattailKey=ctSecret2\n'
+      'p2p_key=p2pSecret1\n'
+      'p2pKey=p2pSecret2\n'
+      'token=tokSecret\n'
+      'secret=secSecret\n'
+      'authorization=Bearer authSecret\n',
+      LoggingSecurityType.full,
+    )!;
+    for (final secret in [
+      'ctSecret1',
+      'ctSecret2',
+      'p2pSecret1',
+      'p2pSecret2',
+      'tokSecret',
+      'secSecret',
+      'authSecret',
+    ]) {
+      expect(out, isNot(contains(secret)), reason: 'leaked $secret in: $out');
+    }
   });
 }

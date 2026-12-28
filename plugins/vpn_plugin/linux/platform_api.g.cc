@@ -3,6 +3,82 @@
 
 #include "platform_api.g.h"
 
+struct _VpnPluginAppProxyInfo {
+  GObject parent_instance;
+
+  gchar* host;
+  int64_t port;
+  gchar* username;
+  gchar* password;
+};
+
+G_DEFINE_TYPE(VpnPluginAppProxyInfo, vpn_plugin_app_proxy_info, G_TYPE_OBJECT)
+
+static void vpn_plugin_app_proxy_info_dispose(GObject* object) {
+  VpnPluginAppProxyInfo* self = VPN_PLUGIN_APP_PROXY_INFO(object);
+  g_clear_pointer(&self->host, g_free);
+  g_clear_pointer(&self->username, g_free);
+  g_clear_pointer(&self->password, g_free);
+  G_OBJECT_CLASS(vpn_plugin_app_proxy_info_parent_class)->dispose(object);
+}
+
+static void vpn_plugin_app_proxy_info_init(VpnPluginAppProxyInfo* self) {
+}
+
+static void vpn_plugin_app_proxy_info_class_init(VpnPluginAppProxyInfoClass* klass) {
+  G_OBJECT_CLASS(klass)->dispose = vpn_plugin_app_proxy_info_dispose;
+}
+
+VpnPluginAppProxyInfo* vpn_plugin_app_proxy_info_new(const gchar* host, int64_t port, const gchar* username, const gchar* password) {
+  VpnPluginAppProxyInfo* self = VPN_PLUGIN_APP_PROXY_INFO(g_object_new(vpn_plugin_app_proxy_info_get_type(), nullptr));
+  self->host = g_strdup(host);
+  self->port = port;
+  self->username = g_strdup(username);
+  self->password = g_strdup(password);
+  return self;
+}
+
+const gchar* vpn_plugin_app_proxy_info_get_host(VpnPluginAppProxyInfo* self) {
+  g_return_val_if_fail(VPN_PLUGIN_IS_APP_PROXY_INFO(self), nullptr);
+  return self->host;
+}
+
+int64_t vpn_plugin_app_proxy_info_get_port(VpnPluginAppProxyInfo* self) {
+  g_return_val_if_fail(VPN_PLUGIN_IS_APP_PROXY_INFO(self), 0);
+  return self->port;
+}
+
+const gchar* vpn_plugin_app_proxy_info_get_username(VpnPluginAppProxyInfo* self) {
+  g_return_val_if_fail(VPN_PLUGIN_IS_APP_PROXY_INFO(self), nullptr);
+  return self->username;
+}
+
+const gchar* vpn_plugin_app_proxy_info_get_password(VpnPluginAppProxyInfo* self) {
+  g_return_val_if_fail(VPN_PLUGIN_IS_APP_PROXY_INFO(self), nullptr);
+  return self->password;
+}
+
+static FlValue* vpn_plugin_app_proxy_info_to_list(VpnPluginAppProxyInfo* self) {
+  FlValue* values = fl_value_new_list();
+  fl_value_append_take(values, fl_value_new_string(self->host));
+  fl_value_append_take(values, fl_value_new_int(self->port));
+  fl_value_append_take(values, fl_value_new_string(self->username));
+  fl_value_append_take(values, fl_value_new_string(self->password));
+  return values;
+}
+
+static VpnPluginAppProxyInfo* vpn_plugin_app_proxy_info_new_from_list(FlValue* values) {
+  FlValue* value0 = fl_value_get_list_value(values, 0);
+  const gchar* host = fl_value_get_string(value0);
+  FlValue* value1 = fl_value_get_list_value(values, 1);
+  int64_t port = fl_value_get_int(value1);
+  FlValue* value2 = fl_value_get_list_value(values, 2);
+  const gchar* username = fl_value_get_string(value2);
+  FlValue* value3 = fl_value_get_list_value(values, 3);
+  const gchar* password = fl_value_get_string(value3);
+  return vpn_plugin_app_proxy_info_new(host, port, username, password);
+}
+
 struct _VpnPluginPlatformErrorResponse {
   GObject parent_instance;
 
@@ -140,8 +216,9 @@ const int vpn_plugin_vpn_manager_state_type_id = 129;
 const int vpn_plugin_platform_error_code_type_id = 130;
 const int vpn_plugin_platform_field_error_code_type_id = 131;
 const int vpn_plugin_platform_field_name_type_id = 132;
-const int vpn_plugin_platform_error_response_type_id = 133;
-const int vpn_plugin_platform_field_error_type_id = 134;
+const int vpn_plugin_app_proxy_info_type_id = 133;
+const int vpn_plugin_platform_error_response_type_id = 134;
+const int vpn_plugin_platform_field_error_type_id = 135;
 
 static gboolean vpn_plugin_message_codec_write_vpn_plugin_vpn_manager_state(FlStandardMessageCodec* codec, GByteArray* buffer, FlValue* value, GError** error) {
   uint8_t type = vpn_plugin_vpn_manager_state_type_id;
@@ -165,6 +242,13 @@ static gboolean vpn_plugin_message_codec_write_vpn_plugin_platform_field_name(Fl
   uint8_t type = vpn_plugin_platform_field_name_type_id;
   g_byte_array_append(buffer, &type, sizeof(uint8_t));
   return fl_standard_message_codec_write_value(codec, buffer, value, error);
+}
+
+static gboolean vpn_plugin_message_codec_write_vpn_plugin_app_proxy_info(FlStandardMessageCodec* codec, GByteArray* buffer, VpnPluginAppProxyInfo* value, GError** error) {
+  uint8_t type = vpn_plugin_app_proxy_info_type_id;
+  g_byte_array_append(buffer, &type, sizeof(uint8_t));
+  g_autoptr(FlValue) values = vpn_plugin_app_proxy_info_to_list(value);
+  return fl_standard_message_codec_write_value(codec, buffer, values, error);
 }
 
 static gboolean vpn_plugin_message_codec_write_vpn_plugin_platform_error_response(FlStandardMessageCodec* codec, GByteArray* buffer, VpnPluginPlatformErrorResponse* value, GError** error) {
@@ -192,6 +276,8 @@ static gboolean vpn_plugin_message_codec_write_value(FlStandardMessageCodec* cod
         return vpn_plugin_message_codec_write_vpn_plugin_platform_field_error_code(codec, buffer, reinterpret_cast<FlValue*>(const_cast<gpointer>(fl_value_get_custom_value(value))), error);
       case vpn_plugin_platform_field_name_type_id:
         return vpn_plugin_message_codec_write_vpn_plugin_platform_field_name(codec, buffer, reinterpret_cast<FlValue*>(const_cast<gpointer>(fl_value_get_custom_value(value))), error);
+      case vpn_plugin_app_proxy_info_type_id:
+        return vpn_plugin_message_codec_write_vpn_plugin_app_proxy_info(codec, buffer, VPN_PLUGIN_APP_PROXY_INFO(fl_value_get_custom_value_object(value)), error);
       case vpn_plugin_platform_error_response_type_id:
         return vpn_plugin_message_codec_write_vpn_plugin_platform_error_response(codec, buffer, VPN_PLUGIN_PLATFORM_ERROR_RESPONSE(fl_value_get_custom_value_object(value)), error);
       case vpn_plugin_platform_field_error_type_id:
@@ -216,6 +302,21 @@ static FlValue* vpn_plugin_message_codec_read_vpn_plugin_platform_field_error_co
 
 static FlValue* vpn_plugin_message_codec_read_vpn_plugin_platform_field_name(FlStandardMessageCodec* codec, GBytes* buffer, size_t* offset, GError** error) {
   return fl_value_new_custom(vpn_plugin_platform_field_name_type_id, fl_standard_message_codec_read_value(codec, buffer, offset, error), (GDestroyNotify)fl_value_unref);
+}
+
+static FlValue* vpn_plugin_message_codec_read_vpn_plugin_app_proxy_info(FlStandardMessageCodec* codec, GBytes* buffer, size_t* offset, GError** error) {
+  g_autoptr(FlValue) values = fl_standard_message_codec_read_value(codec, buffer, offset, error);
+  if (values == nullptr) {
+    return nullptr;
+  }
+
+  g_autoptr(VpnPluginAppProxyInfo) value = vpn_plugin_app_proxy_info_new_from_list(values);
+  if (value == nullptr) {
+    g_set_error(error, FL_MESSAGE_CODEC_ERROR, FL_MESSAGE_CODEC_ERROR_FAILED, "Invalid data received for MessageData");
+    return nullptr;
+  }
+
+  return fl_value_new_custom_object(vpn_plugin_app_proxy_info_type_id, G_OBJECT(value));
 }
 
 static FlValue* vpn_plugin_message_codec_read_vpn_plugin_platform_error_response(FlStandardMessageCodec* codec, GBytes* buffer, size_t* offset, GError** error) {
@@ -258,6 +359,8 @@ static FlValue* vpn_plugin_message_codec_read_value_of_type(FlStandardMessageCod
       return vpn_plugin_message_codec_read_vpn_plugin_platform_field_error_code(codec, buffer, offset, error);
     case vpn_plugin_platform_field_name_type_id:
       return vpn_plugin_message_codec_read_vpn_plugin_platform_field_name(codec, buffer, offset, error);
+    case vpn_plugin_app_proxy_info_type_id:
+      return vpn_plugin_message_codec_read_vpn_plugin_app_proxy_info(codec, buffer, offset, error);
     case vpn_plugin_platform_error_response_type_id:
       return vpn_plugin_message_codec_read_vpn_plugin_platform_error_response(codec, buffer, offset, error);
     case vpn_plugin_platform_field_error_type_id:
@@ -310,6 +413,43 @@ VpnPluginIVpnManagerStartResponse* vpn_plugin_i_vpn_manager_start_response_new()
 
 VpnPluginIVpnManagerStartResponse* vpn_plugin_i_vpn_manager_start_response_new_error(const gchar* code, const gchar* message, FlValue* details) {
   VpnPluginIVpnManagerStartResponse* self = VPN_PLUGIN_I_VPN_MANAGER_START_RESPONSE(g_object_new(vpn_plugin_i_vpn_manager_start_response_get_type(), nullptr));
+  self->value = fl_value_new_list();
+  fl_value_append_take(self->value, fl_value_new_string(code));
+  fl_value_append_take(self->value, fl_value_new_string(message != nullptr ? message : ""));
+  fl_value_append_take(self->value, details != nullptr ? fl_value_ref(details) : fl_value_new_null());
+  return self;
+}
+
+struct _VpnPluginIVpnManagerStartChainResponse {
+  GObject parent_instance;
+
+  FlValue* value;
+};
+
+G_DEFINE_TYPE(VpnPluginIVpnManagerStartChainResponse, vpn_plugin_i_vpn_manager_start_chain_response, G_TYPE_OBJECT)
+
+static void vpn_plugin_i_vpn_manager_start_chain_response_dispose(GObject* object) {
+  VpnPluginIVpnManagerStartChainResponse* self = VPN_PLUGIN_I_VPN_MANAGER_START_CHAIN_RESPONSE(object);
+  g_clear_pointer(&self->value, fl_value_unref);
+  G_OBJECT_CLASS(vpn_plugin_i_vpn_manager_start_chain_response_parent_class)->dispose(object);
+}
+
+static void vpn_plugin_i_vpn_manager_start_chain_response_init(VpnPluginIVpnManagerStartChainResponse* self) {
+}
+
+static void vpn_plugin_i_vpn_manager_start_chain_response_class_init(VpnPluginIVpnManagerStartChainResponseClass* klass) {
+  G_OBJECT_CLASS(klass)->dispose = vpn_plugin_i_vpn_manager_start_chain_response_dispose;
+}
+
+VpnPluginIVpnManagerStartChainResponse* vpn_plugin_i_vpn_manager_start_chain_response_new() {
+  VpnPluginIVpnManagerStartChainResponse* self = VPN_PLUGIN_I_VPN_MANAGER_START_CHAIN_RESPONSE(g_object_new(vpn_plugin_i_vpn_manager_start_chain_response_get_type(), nullptr));
+  self->value = fl_value_new_list();
+  fl_value_append_take(self->value, fl_value_new_null());
+  return self;
+}
+
+VpnPluginIVpnManagerStartChainResponse* vpn_plugin_i_vpn_manager_start_chain_response_new_error(const gchar* code, const gchar* message, FlValue* details) {
+  VpnPluginIVpnManagerStartChainResponse* self = VPN_PLUGIN_I_VPN_MANAGER_START_CHAIN_RESPONSE(g_object_new(vpn_plugin_i_vpn_manager_start_chain_response_get_type(), nullptr));
   self->value = fl_value_new_list();
   fl_value_append_take(self->value, fl_value_new_string(code));
   fl_value_append_take(self->value, fl_value_new_string(message != nullptr ? message : ""));
@@ -502,6 +642,43 @@ VpnPluginIVpnManagerClearLogsResponse* vpn_plugin_i_vpn_manager_clear_logs_respo
   return self;
 }
 
+struct _VpnPluginIVpnManagerGetAppProxyInfoResponse {
+  GObject parent_instance;
+
+  FlValue* value;
+};
+
+G_DEFINE_TYPE(VpnPluginIVpnManagerGetAppProxyInfoResponse, vpn_plugin_i_vpn_manager_get_app_proxy_info_response, G_TYPE_OBJECT)
+
+static void vpn_plugin_i_vpn_manager_get_app_proxy_info_response_dispose(GObject* object) {
+  VpnPluginIVpnManagerGetAppProxyInfoResponse* self = VPN_PLUGIN_I_VPN_MANAGER_GET_APP_PROXY_INFO_RESPONSE(object);
+  g_clear_pointer(&self->value, fl_value_unref);
+  G_OBJECT_CLASS(vpn_plugin_i_vpn_manager_get_app_proxy_info_response_parent_class)->dispose(object);
+}
+
+static void vpn_plugin_i_vpn_manager_get_app_proxy_info_response_init(VpnPluginIVpnManagerGetAppProxyInfoResponse* self) {
+}
+
+static void vpn_plugin_i_vpn_manager_get_app_proxy_info_response_class_init(VpnPluginIVpnManagerGetAppProxyInfoResponseClass* klass) {
+  G_OBJECT_CLASS(klass)->dispose = vpn_plugin_i_vpn_manager_get_app_proxy_info_response_dispose;
+}
+
+VpnPluginIVpnManagerGetAppProxyInfoResponse* vpn_plugin_i_vpn_manager_get_app_proxy_info_response_new(VpnPluginAppProxyInfo* return_value) {
+  VpnPluginIVpnManagerGetAppProxyInfoResponse* self = VPN_PLUGIN_I_VPN_MANAGER_GET_APP_PROXY_INFO_RESPONSE(g_object_new(vpn_plugin_i_vpn_manager_get_app_proxy_info_response_get_type(), nullptr));
+  self->value = fl_value_new_list();
+  fl_value_append_take(self->value, return_value != nullptr ? fl_value_new_custom_object(vpn_plugin_app_proxy_info_type_id, G_OBJECT(return_value)) : fl_value_new_null());
+  return self;
+}
+
+VpnPluginIVpnManagerGetAppProxyInfoResponse* vpn_plugin_i_vpn_manager_get_app_proxy_info_response_new_error(const gchar* code, const gchar* message, FlValue* details) {
+  VpnPluginIVpnManagerGetAppProxyInfoResponse* self = VPN_PLUGIN_I_VPN_MANAGER_GET_APP_PROXY_INFO_RESPONSE(g_object_new(vpn_plugin_i_vpn_manager_get_app_proxy_info_response_get_type(), nullptr));
+  self->value = fl_value_new_list();
+  fl_value_append_take(self->value, fl_value_new_string(code));
+  fl_value_append_take(self->value, fl_value_new_string(message != nullptr ? message : ""));
+  fl_value_append_take(self->value, details != nullptr ? fl_value_ref(details) : fl_value_new_null());
+  return self;
+}
+
 struct _VpnPluginIVpnManager {
   GObject parent_instance;
 
@@ -554,6 +731,31 @@ static void vpn_plugin_i_vpn_manager_start_cb(FlBasicMessageChannel* channel, Fl
   g_autoptr(GError) error = NULL;
   if (!fl_basic_message_channel_respond(channel, response_handle, response->value, &error)) {
     g_warning("Failed to send response to %s.%s: %s", "IVpnManager", "start", error->message);
+  }
+}
+
+static void vpn_plugin_i_vpn_manager_start_chain_cb(FlBasicMessageChannel* channel, FlValue* message_, FlBasicMessageChannelResponseHandle* response_handle, gpointer user_data) {
+  VpnPluginIVpnManager* self = VPN_PLUGIN_I_VPN_MANAGER(user_data);
+
+  if (self->vtable == nullptr || self->vtable->start_chain == nullptr) {
+    return;
+  }
+
+  FlValue* value0 = fl_value_get_list_value(message_, 0);
+  const gchar* first_config = fl_value_get_string(value0);
+  FlValue* value1 = fl_value_get_list_value(message_, 1);
+  const gchar* config = fl_value_get_string(value1);
+  FlValue* value2 = fl_value_get_list_value(message_, 2);
+  FlValue* first_hop_addresses = value2;
+  g_autoptr(VpnPluginIVpnManagerStartChainResponse) response = self->vtable->start_chain(first_config, config, first_hop_addresses, self->user_data);
+  if (response == nullptr) {
+    g_warning("No response returned to %s.%s", "IVpnManager", "startChain");
+    return;
+  }
+
+  g_autoptr(GError) error = NULL;
+  if (!fl_basic_message_channel_respond(channel, response_handle, response->value, &error)) {
+    g_warning("Failed to send response to %s.%s: %s", "IVpnManager", "startChain", error->message);
   }
 }
 
@@ -654,6 +856,25 @@ static void vpn_plugin_i_vpn_manager_clear_logs_cb(FlBasicMessageChannel* channe
   }
 }
 
+static void vpn_plugin_i_vpn_manager_get_app_proxy_info_cb(FlBasicMessageChannel* channel, FlValue* message_, FlBasicMessageChannelResponseHandle* response_handle, gpointer user_data) {
+  VpnPluginIVpnManager* self = VPN_PLUGIN_I_VPN_MANAGER(user_data);
+
+  if (self->vtable == nullptr || self->vtable->get_app_proxy_info == nullptr) {
+    return;
+  }
+
+  g_autoptr(VpnPluginIVpnManagerGetAppProxyInfoResponse) response = self->vtable->get_app_proxy_info(self->user_data);
+  if (response == nullptr) {
+    g_warning("No response returned to %s.%s", "IVpnManager", "getAppProxyInfo");
+    return;
+  }
+
+  g_autoptr(GError) error = NULL;
+  if (!fl_basic_message_channel_respond(channel, response_handle, response->value, &error)) {
+    g_warning("Failed to send response to %s.%s: %s", "IVpnManager", "getAppProxyInfo", error->message);
+  }
+}
+
 void vpn_plugin_i_vpn_manager_set_method_handlers(FlBinaryMessenger* messenger, const gchar* suffix, const VpnPluginIVpnManagerVTable* vtable, gpointer user_data, GDestroyNotify user_data_free_func) {
   g_autofree gchar* dot_suffix = suffix != nullptr ? g_strdup_printf(".%s", suffix) : g_strdup("");
   g_autoptr(VpnPluginIVpnManager) api_data = vpn_plugin_i_vpn_manager_new(vtable, user_data, user_data_free_func);
@@ -662,6 +883,9 @@ void vpn_plugin_i_vpn_manager_set_method_handlers(FlBinaryMessenger* messenger, 
   g_autofree gchar* start_channel_name = g_strdup_printf("dev.flutter.pigeon.vpn_plugin.IVpnManager.start%s", dot_suffix);
   g_autoptr(FlBasicMessageChannel) start_channel = fl_basic_message_channel_new(messenger, start_channel_name, FL_MESSAGE_CODEC(codec));
   fl_basic_message_channel_set_message_handler(start_channel, vpn_plugin_i_vpn_manager_start_cb, g_object_ref(api_data), g_object_unref);
+  g_autofree gchar* start_chain_channel_name = g_strdup_printf("dev.flutter.pigeon.vpn_plugin.IVpnManager.startChain%s", dot_suffix);
+  g_autoptr(FlBasicMessageChannel) start_chain_channel = fl_basic_message_channel_new(messenger, start_chain_channel_name, FL_MESSAGE_CODEC(codec));
+  fl_basic_message_channel_set_message_handler(start_chain_channel, vpn_plugin_i_vpn_manager_start_chain_cb, g_object_ref(api_data), g_object_unref);
   g_autofree gchar* stop_channel_name = g_strdup_printf("dev.flutter.pigeon.vpn_plugin.IVpnManager.stop%s", dot_suffix);
   g_autoptr(FlBasicMessageChannel) stop_channel = fl_basic_message_channel_new(messenger, stop_channel_name, FL_MESSAGE_CODEC(codec));
   fl_basic_message_channel_set_message_handler(stop_channel, vpn_plugin_i_vpn_manager_stop_cb, g_object_ref(api_data), g_object_unref);
@@ -677,6 +901,9 @@ void vpn_plugin_i_vpn_manager_set_method_handlers(FlBinaryMessenger* messenger, 
   g_autofree gchar* clear_logs_channel_name = g_strdup_printf("dev.flutter.pigeon.vpn_plugin.IVpnManager.clearLogs%s", dot_suffix);
   g_autoptr(FlBasicMessageChannel) clear_logs_channel = fl_basic_message_channel_new(messenger, clear_logs_channel_name, FL_MESSAGE_CODEC(codec));
   fl_basic_message_channel_set_message_handler(clear_logs_channel, vpn_plugin_i_vpn_manager_clear_logs_cb, g_object_ref(api_data), g_object_unref);
+  g_autofree gchar* get_app_proxy_info_channel_name = g_strdup_printf("dev.flutter.pigeon.vpn_plugin.IVpnManager.getAppProxyInfo%s", dot_suffix);
+  g_autoptr(FlBasicMessageChannel) get_app_proxy_info_channel = fl_basic_message_channel_new(messenger, get_app_proxy_info_channel_name, FL_MESSAGE_CODEC(codec));
+  fl_basic_message_channel_set_message_handler(get_app_proxy_info_channel, vpn_plugin_i_vpn_manager_get_app_proxy_info_cb, g_object_ref(api_data), g_object_unref);
 }
 
 void vpn_plugin_i_vpn_manager_clear_method_handlers(FlBinaryMessenger* messenger, const gchar* suffix) {
@@ -686,6 +913,9 @@ void vpn_plugin_i_vpn_manager_clear_method_handlers(FlBinaryMessenger* messenger
   g_autofree gchar* start_channel_name = g_strdup_printf("dev.flutter.pigeon.vpn_plugin.IVpnManager.start%s", dot_suffix);
   g_autoptr(FlBasicMessageChannel) start_channel = fl_basic_message_channel_new(messenger, start_channel_name, FL_MESSAGE_CODEC(codec));
   fl_basic_message_channel_set_message_handler(start_channel, nullptr, nullptr, nullptr);
+  g_autofree gchar* start_chain_channel_name = g_strdup_printf("dev.flutter.pigeon.vpn_plugin.IVpnManager.startChain%s", dot_suffix);
+  g_autoptr(FlBasicMessageChannel) start_chain_channel = fl_basic_message_channel_new(messenger, start_chain_channel_name, FL_MESSAGE_CODEC(codec));
+  fl_basic_message_channel_set_message_handler(start_chain_channel, nullptr, nullptr, nullptr);
   g_autofree gchar* stop_channel_name = g_strdup_printf("dev.flutter.pigeon.vpn_plugin.IVpnManager.stop%s", dot_suffix);
   g_autoptr(FlBasicMessageChannel) stop_channel = fl_basic_message_channel_new(messenger, stop_channel_name, FL_MESSAGE_CODEC(codec));
   fl_basic_message_channel_set_message_handler(stop_channel, nullptr, nullptr, nullptr);
@@ -701,6 +931,9 @@ void vpn_plugin_i_vpn_manager_clear_method_handlers(FlBinaryMessenger* messenger
   g_autofree gchar* clear_logs_channel_name = g_strdup_printf("dev.flutter.pigeon.vpn_plugin.IVpnManager.clearLogs%s", dot_suffix);
   g_autoptr(FlBasicMessageChannel) clear_logs_channel = fl_basic_message_channel_new(messenger, clear_logs_channel_name, FL_MESSAGE_CODEC(codec));
   fl_basic_message_channel_set_message_handler(clear_logs_channel, nullptr, nullptr, nullptr);
+  g_autofree gchar* get_app_proxy_info_channel_name = g_strdup_printf("dev.flutter.pigeon.vpn_plugin.IVpnManager.getAppProxyInfo%s", dot_suffix);
+  g_autoptr(FlBasicMessageChannel) get_app_proxy_info_channel = fl_basic_message_channel_new(messenger, get_app_proxy_info_channel_name, FL_MESSAGE_CODEC(codec));
+  fl_basic_message_channel_set_message_handler(get_app_proxy_info_channel, nullptr, nullptr, nullptr);
 }
 
 struct _VpnPluginIDeepLinkDecodeResponse {

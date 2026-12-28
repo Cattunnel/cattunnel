@@ -20,6 +20,14 @@ const _v20Columns = [
   'cattail_key',
   'cattail_pattern',
 ];
+const _v21Columns = [
+  'xhttp_pad_frames',
+  'xhttp_pad_min_bytes',
+  'xhttp_pad_max_bytes',
+  'xhttp_pad_budget',
+  'transport_tuning',
+  'transport_limits',
+];
 
 void main() {
   setUpAll(() {
@@ -49,7 +57,7 @@ void main() {
         .insert(
           SubscriptionsCompanion.insert(name: 'Family', url: 'https://example.org/sub'),
         );
-    for (final column in [..._v19Columns, ..._v20Columns]) {
+    for (final column in [..._v19Columns, ..._v20Columns, ..._v21Columns]) {
       await db.customStatement('ALTER TABLE servers DROP COLUMN $column');
     }
     await db.customStatement('DROP TABLE favorite_servers');
@@ -74,8 +82,8 @@ void main() {
     final db = AppDatabase.inMemory(NativeDatabase(path));
     addTearDown(db.close);
 
-    expect(await columnsOf(db), containsAll([..._v19Columns, ..._v20Columns]));
-    expect((await db.customSelect('PRAGMA user_version').getSingle()).read<int>('user_version'), 20);
+    expect(await columnsOf(db), containsAll([..._v19Columns, ..._v20Columns, ..._v21Columns]));
+    expect((await db.customSelect('PRAGMA user_version').getSingle()).read<int>('user_version'), db.schemaVersion);
 
     final rows = await (db.select(db.servers)..orderBy([(s) => OrderingTerm.asc(s.id)])).get();
     expect(rows.map((r) => [r.name, r.login, r.password]), [
@@ -137,5 +145,53 @@ void main() {
     addTearDown(db.close);
     expect(await columnsOf(db), containsAll(_v20Columns));
     expect(await db.select(db.servers).get(), hasLength(2));
+  });
+
+  test('v20 to v21 migration preserves existing XHTTP, rotation, and CatTail servers without data loss', () async {
+    // Build a genuine v20 database with an active XHTTP server and drop v21 columns.
+    final setupDb = AppDatabase.inMemory(NativeDatabase(path));
+    for (final column in _v21Columns) {
+      await setupDb.customStatement('ALTER TABLE servers DROP COLUMN $column');
+    }
+    await setupDb.customStatement(
+      'INSERT INTO servers ('
+      'ip_address, name, domain, login, password, vpn_protocol_id, routing_profile_id, '
+      'xhttp_enabled, xhttp_path, xhttp_server_key, sni_pool, '
+      'rotation_addresses, rotation_enabled, rotation_min_secs, rotation_max_secs, '
+      'cattail_enabled, cattail_ports, cattail_key, cattail_pattern'
+      ') VALUES ('
+      "'203.0.113.10:443', 'NineLivesProd', 'nl.example.org', 'alice', 'secret', 1, 1, "
+      "1, '/api/v2/', 'AQIDBAUGBwgJCgsMDQ4PEBESExQVFhcYGRobHB0eHyA=', '[\"a.example.org\",\"b.example.org\"]', "
+      "'[\"203.0.113.11:443\"]', 1, 600, 900, "
+      "1, '20000-40000', 'AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8=', 'stop=1'"
+      ')',
+    );
+    await setupDb.customStatement('PRAGMA user_version = 20');
+    expect((await columnsOf(setupDb)).intersection(_v21Columns.toSet()), isEmpty);
+    await setupDb.close();
+
+    final upgraded = AppDatabase.inMemory(NativeDatabase(path));
+    addTearDown(upgraded.close);
+
+    expect(await columnsOf(upgraded), containsAll(_v21Columns));
+    expect(
+      (await upgraded.customSelect('PRAGMA user_version').getSingle()).read<int>('user_version'),
+      upgraded.schemaVersion,
+    );
+
+    final row = await (upgraded.select(upgraded.servers)..where((s) => s.name.equals('NineLivesProd'))).getSingle();
+    expect(row.xhttpEnabled, isTrue);
+    expect(row.xhttpPath, '/api/v2/');
+    expect(row.xhttpServerKey, 'AQIDBAUGBwgJCgsMDQ4PEBESExQVFhcYGRobHB0eHyA=');
+    expect(row.sniPool, ['a.example.org', 'b.example.org']);
+    expect(row.rotationAddresses, ['203.0.113.11:443']);
+    expect(row.rotationEnabled, isTrue);
+    expect([row.rotationMinSecs, row.rotationMaxSecs], [600, 900]);
+    expect(row.cattailEnabled, isTrue);
+    expect(row.cattailPorts, '20000-40000');
+    expect(row.cattailKey, 'AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8=');
+    expect(row.cattailPattern, 'stop=1');
+    // New v21 columns get safe defaults (PAD disabled).
+    expect([row.xhttpPadFrames, row.xhttpPadMinBytes, row.xhttpPadMaxBytes, row.xhttpPadBudget], [0, 16, 128, 4096]);
   });
 }

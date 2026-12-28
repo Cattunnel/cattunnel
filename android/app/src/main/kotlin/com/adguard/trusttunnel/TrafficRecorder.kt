@@ -33,8 +33,9 @@ import java.util.concurrent.TimeUnit
 object TrafficRecorder {
     private const val ARCHIVE = "traffic_hourly.tsv"
     private const val PENDING = "traffic_pending.tsv"
-    private const val ACTIVE_MS = 30_000L
-    private const val IDLE_MS = 5 * 60_000L
+    private const val ACTIVE_MS = 2 * 60_000L
+    private const val IDLE_MS = 10 * 60_000L
+    private const val FLUSH_MS = 10 * 60_000L
 
     /** 90-day charts compare with the 90 days before. */
     private const val KEEP_DAYS = 180L
@@ -50,6 +51,8 @@ object TrafficRecorder {
     private var wasActive = false
     private var foldedHour = -1L
     private var trimmedDay = -1L
+    private var lastFlushMs = 0L
+    private val bufferedPending = LinkedHashMap<Pair<Long, String>, LongArray>()
 
     private const val ENABLED_KEY = "flutter.traffic_collection_enabled"
     private const val DELETE_AT_KEY = "flutter.traffic_collection_delete_at"
@@ -97,7 +100,7 @@ object TrafficRecorder {
 
     /** Takes a sample now and returns both files' text (blocking; call off the main thread). */
     fun snapshot(): String = onRecorderThread {
-        runCatching { sample() }
+        runCatching { sample(forceFlush = true) }
         listOf(ARCHIVE, PENDING).joinToString("") { name ->
             file(name).let { if (it.exists()) it.readText() else "" }
         }
@@ -107,6 +110,8 @@ object TrafficRecorder {
     fun clear() { onRecorderThread { clearFiles() } }
 
     private fun clearFiles() {
+        bufferedPending.clear()
+        lastFlushMs = 0L
         listOf(ARCHIVE, PENDING, "$ARCHIVE.tmp", "$PENDING.tmp").forEach { name ->
             val target = file(name)
             check(!target.exists() || target.delete())
@@ -125,10 +130,21 @@ object TrafficRecorder {
         return task.get(10, TimeUnit.SECONDS)
     }
 
+    private fun flushBufferedPending(nowMs: Long) {
+        if (bufferedPending.isEmpty()) return
+        val text = bufferedPending.entries.joinToString("") { (key, sum) ->
+            "${key.first}\t${key.second}\t${sum[0]}\t${sum[1]}\n"
+        }
+        file(PENDING).appendText(text)
+        bufferedPending.clear()
+        lastFlushMs = nowMs
+    }
+
     /** Returns whether the VPN is up now. */
-    private fun sample(): Boolean {
+    private fun sample(forceFlush: Boolean = false): Boolean {
         expire()
         if (!preferences().getBoolean(ENABLED_KEY, true)) {
+            bufferedPending.clear()
             lastRx = -1L
             lastTx = -1L
             wasActive = false
@@ -140,6 +156,9 @@ object TrafficRecorder {
         val tx = TrafficStats.getUidTxBytes(uid)
         if (rx < 0 || tx < 0) return active // TrafficStats.UNSUPPORTED
 
+        val nowMs = System.currentTimeMillis()
+        val hour = nowMs / 1000 / 3600 * 3600
+
         // Up now or at the last sample: a VPN that stopped in between still
         // carried that traffic (the app's own few requests around a start
         // or stop are the price).
@@ -147,14 +166,19 @@ object TrafficRecorder {
             val dRx = rx - lastRx
             val dTx = tx - lastTx
             if (dRx + dTx > 0) {
-                file(PENDING).appendText("${currentHour()}\t${serverId()}\t$dRx\t$dTx\n")
+                val sum = bufferedPending.getOrPut(hour to serverId()) { LongArray(2) }
+                sum[0] += dRx
+                sum[1] += dTx
             }
         }
+        val stoppedNow = wasActive && !active
         lastRx = rx
         lastTx = tx
         wasActive = active
 
-        val hour = currentHour()
+        if (forceFlush || stoppedNow || hour != foldedHour || (nowMs - lastFlushMs) >= FLUSH_MS) {
+            flushBufferedPending(nowMs)
+        }
         if (hour != foldedHour && foldPending(hour)) foldedHour = hour
         val day = hour / 86_400
         if (day != trimmedDay && trimArchive(hour)) trimmedDay = day

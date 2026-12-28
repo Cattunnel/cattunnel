@@ -9,8 +9,9 @@ import 'package:trusttunnel/widgets/scaffold_wrapper.dart';
 /// UI language - the README, or how the connection works ("CONNECTION").
 ///
 /// Rendered by a deliberately tiny Markdown subset - `#`/`##`/`###`
-/// headings, `-` bullets, `1.` numbered items, `**bold**` and `` `code` ``
-/// - to avoid a dependency for one static page. Keep the README within it.
+/// headings, `-` bullets, `1.` numbered items, `**bold**`, `` `code` `` and
+/// ```` ``` ```` fenced blocks (monospace, scrolled sideways, for ASCII
+/// diagrams) - to avoid a dependency for one static page. Keep the pages within it.
 class ReadmeScreen extends StatelessWidget {
   /// The file name without the language suffix.
   final String name;
@@ -50,6 +51,10 @@ class ReadmeScreen extends StatelessWidget {
   );
 }
 
+/// The widgets [ReadmeScreen] builds for [markdown]; open for tests only.
+@visibleForTesting
+List<Widget> renderReadmeMarkdown(BuildContext context, String markdown) => _MarkdownLite.render(context, markdown);
+
 abstract final class _MarkdownLite {
   static final _heading = RegExp(r'^(#{1,3})\s+(.*)$');
   static final _bullet = RegExp(r'^(\s*)-\s+(.*)$');
@@ -59,8 +64,23 @@ abstract final class _MarkdownLite {
   static List<Widget> render(BuildContext context, String markdown) {
     final theme = context.textTheme;
     final widgets = <Widget>[];
+    List<String>? fence;
 
     for (final line in markdown.split('\n')) {
+      if (line.trimLeft().startsWith('```')) {
+        if (fence == null) {
+          fence = <String>[];
+        } else {
+          widgets.add(_codeBlock(context, fence));
+          fence = null;
+        }
+        continue;
+      }
+      if (fence != null) {
+        fence.add(line);
+        continue;
+      }
+
       if (line.trim().isEmpty) {
         widgets.add(const SizedBox(height: 8));
         continue;
@@ -107,8 +127,24 @@ abstract final class _MarkdownLite {
       widgets.add(Text.rich(_spans(context, line, theme.bodyMedium)));
     }
 
+    if (fence != null) {
+      widgets.add(_codeBlock(context, fence));
+    }
+
     return widgets;
   }
+
+  static Widget _codeBlock(BuildContext context, List<String> lines) => Padding(
+    padding: const EdgeInsets.symmetric(vertical: 8),
+    child: SingleChildScrollView(
+      scrollDirection: Axis.horizontal,
+      child: Text(
+        lines.join('\n'),
+        softWrap: false,
+        style: context.textTheme.bodySmall?.copyWith(fontFamily: 'monospace', height: 1.25),
+      ),
+    ),
+  );
 
   static TextSpan _spans(BuildContext context, String text, TextStyle? base) {
     final spans = <InlineSpan>[];

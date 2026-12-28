@@ -4,6 +4,7 @@ import 'dart:ui' as ui;
 
 import 'package:flutter/foundation.dart' show visibleForTesting;
 import 'package:flutter/painting.dart';
+import 'package:trusttunnel/widgets/scenes/scene_light.dart';
 
 part 'city_buildings.dart';
 
@@ -844,6 +845,7 @@ class CityWorld {
     canvas.drawPicture(_staticRail!);
     _paintTrain(canvas);
     _paintReflection(canvas);
+    _paintBayAtmosphere(canvas);
     canvas.drawPicture(_static!);
     _paintNearLit(canvas);
     _paintSigns(canvas);
@@ -895,6 +897,59 @@ class CityWorld {
 
   // ------------------------------------------------------------ static layer
   List<double> get _hz => _p3([255, 205, 160], [255, 130, 100], [200, 56, 130], _tod);
+
+  /// Atmospheric depth haze across Tokyo Bay plus soft volumetric sun/moon
+  /// shafts separating the distant skyline from the foreground street.
+  void _paintBayAtmosphere(Canvas canvas) {
+    final hy = _hy, u = _u, w = _size.width;
+    final dusk = (1.0 - (_tod - 0.5).abs() * 2.0).clamp(0.0, 1.0);
+    final hazeCol = _p3(
+      const [210, 234, 255],
+      const [255, 164, 136],
+      const [128, 52, 152],
+      _tod,
+    );
+    final hazeAlpha = (0.14 + 0.14 * dusk + 0.06 * _night) * (1.0 - 0.35 * _p.fault);
+    canvas.drawRect(
+      Rect.fromLTRB(0, hy - 48 * u, w, hy + 68 * u),
+      Paint()
+        ..blendMode = BlendMode.plus
+        ..shader = ui.Gradient.linear(
+          Offset(0, hy - 48 * u),
+          Offset(0, hy + 68 * u),
+          [
+            _c(hazeCol, 0),
+            _c(hazeCol, hazeAlpha),
+            _c(hazeCol, hazeAlpha * 0.4),
+            _c(hazeCol, 0),
+          ],
+          const [0.0, 0.44, 0.74, 1.0],
+        ),
+    );
+
+    // Volumetric rays sweeping from the sun (day/dusk) or moon (night) over the bay.
+    final rayAlpha = (0.07 + 0.08 * dusk + 0.03 * _dayK) * (1.0 - 0.55 * _p.fault);
+    if (rayAlpha <= 0.01) return;
+    final rayColor = _c(
+      _p3(const [255, 246, 214], const [255, 174, 126], const [164, 196, 255], _tod),
+    );
+    final origin = Offset(w * 0.74, math.max(12 * u, hy - 96 * u));
+    final sway = 0.02 * math.sin(_time * 0.25);
+    const angles = [2.25, 2.52, 2.78];
+    const lengths = [340.0, 420.0, 310.0];
+    const widths = [78.0, 108.0, 72.0];
+    for (var i = 0; i < angles.length; i++) {
+      SceneLight.drawVolumetricShaft(
+        canvas,
+        origin: origin,
+        angle: angles[i] + sway,
+        length: lengths[i] * u,
+        width: widths[i] * u,
+        color: rayColor,
+        opacity: rayAlpha * (i == 1 ? 1.0 : 0.72),
+      );
+    }
+  }
 
   // ----------------------------------------------- tower, beacons, wires etc.
   void _paintRadioTower(Canvas canvas) {
@@ -979,9 +1034,21 @@ class CityWorld {
       Rect.fromLTWH(h.dx - 0.55 * m, h.dy - 0.02 * m, 0.4 * m, 0.1 * m),
       Paint()..color = _c(_mixc([230, 230, 220], [255, 220, 150], on)),
     );
-    if (on > 0.15 && s < 8) {
-      _glow(canvas, Offset(h.dx - 0.35 * m, h.dy + 0.1 * m), 1.5 * m, const [255, 204, 120], 0.42 * on);
-      _streak(canvas, a.dx, a.dy, 0.4 * m, 2.6 * m, const [255, 190, 120], 0.22 * on);
+    if (on > 0.12 && s < 10) {
+      final bulb = Offset(h.dx - 0.35 * m, h.dy + 0.1 * m);
+      final poleH = (a.dy - h.dy).abs();
+      // Volumetric streetlamp cone pouring onto the wet pavement below.
+      SceneLight.drawVolumetricShaft(
+        canvas,
+        origin: bulb,
+        angle: math.pi / 2 + 0.07,
+        length: poleH * 1.12,
+        width: 2.6 * m,
+        color: _c(const [255, 206, 134]),
+        opacity: 0.16 * on * (0.4 + 0.6 * _night),
+      );
+      _glow(canvas, bulb, 1.65 * m, const [255, 204, 120], 0.44 * on);
+      _streak(canvas, a.dx, a.dy, 0.48 * m, 2.8 * m, const [255, 190, 120], 0.24 * on);
     }
   }
 
@@ -1260,16 +1327,17 @@ class CityWorld {
         final tp = _tp(runes[i], size, off);
         tp.paint(canvas, Offset(x - tp.width / 2, cy - size / 2));
         if (on > 0.05) {
-          final glow = Paint()
-            ..blendMode = BlendMode.plus
-            ..color = _c(b.neon, 0.5 * on)
-            ..maskFilter = MaskFilter.blur(BlurStyle.normal, math.max(1.5, size * 0.3));
-          canvas.drawCircle(Offset(x, cy), size * 0.5, glow);
+          // Pure GPU radial halo (zero MaskFilter.blur per glyph!).
+          _glow(canvas, Offset(x, cy), size * 0.92, b.neon, 0.34 * on);
           final lt = _tp(runes[i], size, _c(_mixc(b.neon, [255, 255, 255], 0.45), 0.55 + 0.45 * on));
           lt.paint(canvas, Offset(x - lt.width / 2, cy - size / 2));
         }
       }
-      if (nk > 0.05) _streak(canvas, x, _pt(b.x, 0, b.s).dy, w * 0.8, 3.2 * m, b.neon, 0.28 * nk * _night);
+      if (nk > 0.05) {
+        // Soft atmospheric neon spill halo around the blade.
+        _glow(canvas, Offset(x, y + hgt * m * 0.5), math.max(w * 2.1, hgt * m * 0.48), b.neon, 0.13 * nk * _night);
+        _streak(canvas, x, _pt(b.x, 0, b.s).dy, w * 0.8, 3.2 * m, b.neon, 0.28 * nk * _night);
+      }
     }
   }
 
@@ -1300,14 +1368,21 @@ class CityWorld {
         );
       }
     }
+    // Soft two-layer directional + contact shadow beneath the car.
+    SceneLight.drawSoftDirectionalShadow(
+      canvas,
+      center: Offset(p.dx, p.dy + 0.04 * m),
+      width: (2.3 + 0.7 * _dayK) * m,
+      height: 0.62 * m,
+      offset: Offset(-0.75 * _dayK * m, 0.08 * m),
+      color: _c(const [16, 10, 34]),
+      opacity: 0.34 * (1 - 0.55 * n),
+      contactOpacity: 0.46,
+    );
     canvas.save();
     canvas.translate(p.dx, p.dy);
     canvas.scale(m);
     Color k(List<double> col, [double a = 1]) => _c(col, a);
-    canvas.drawOval(
-      Rect.fromCenter(center: Offset(-0.9 * _dayK, 0.04), width: 2 * (1.15 + 0.9 * _dayK), height: 0.6),
-      Paint()..color = k(const [20, 14, 40], 0.34 * (1 - 0.6 * n)),
-    );
     void rect(double x0, double y0, double x1, double y1, List<double> col, [double a = 1]) =>
         canvas.drawRect(Rect.fromLTRB(x0, -y1, x1, -y0), Paint()..color = k(col, a));
     const wheel = [18.0, 14.0, 28.0];
@@ -1377,10 +1452,20 @@ class CityWorld {
       rect(-0.22, 0.42, 0.22, 0.56, const [236, 232, 214]);
     }
     canvas.restore();
-    // Light halos, outside the scaled space so the glow keeps its pixel size
+    // Light halos + volumetric headlight cones on the wet asphalt.
     if (hl > 0.05) {
       for (final sx in const [-1.0, 1.0]) {
-        _glow(canvas, Offset(p.dx + sx * 0.66 * m, p.dy - 0.6 * m), 0.95 * m, const [255, 240, 200], 0.55 * hl);
+        final lamp = Offset(p.dx + sx * 0.66 * m, p.dy - 0.6 * m);
+        SceneLight.drawVolumetricShaft(
+          canvas,
+          origin: lamp,
+          angle: math.pi / 2 + sx * 0.10,
+          length: 3.4 * m,
+          width: 1.15 * m,
+          color: _c(const [255, 244, 210]),
+          opacity: 0.16 * hl * (0.35 + 0.65 * n),
+        );
+        _glow(canvas, lamp, 0.95 * m, const [255, 240, 200], 0.55 * hl);
       }
     } else if (!front && tl > 0.1) {
       for (final sx in const [-1.0, 1.0]) {
@@ -1415,13 +1500,19 @@ class CityWorld {
     final sw = p.wait ? 0.0 : math.sin(ph) * 0.22, bob = p.wait ? 0.0 : math.cos(ph).abs() * 0.03;
     final nk = _night;
     final ink = _mixc(_mixc(p.col, const [60, 54, 86], 0.3), const [20, 14, 40], nk * 0.9);
+    SceneLight.drawSoftDirectionalShadow(
+      canvas,
+      center: Offset(pos.dx, pos.dy + 0.02 * m),
+      width: (0.72 + 0.85 * _dayK) * m,
+      height: 0.24 * m,
+      offset: Offset(-0.62 * _dayK * m, 0.03 * m),
+      color: _c(const [16, 10, 34]),
+      opacity: 0.30 * (1 - 0.55 * nk),
+      contactOpacity: 0.36,
+    );
     canvas.save();
     canvas.translate(pos.dx, pos.dy);
     canvas.scale(m);
-    canvas.drawOval(
-      Rect.fromCenter(center: Offset(-0.8 * _dayK, 0.02), width: 2 * (0.3 + 0.9 * _dayK), height: 0.2),
-      Paint()..color = _c(const [20, 14, 40], 0.28 * (1 - 0.6 * nk)),
-    );
     final leg = Paint()
       ..color = _c(_mixc(const [42, 44, 70], const [16, 12, 34], nk))
       ..strokeWidth = 0.12

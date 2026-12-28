@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:trusttunnel/common/extensions/context_extensions.dart';
 import 'package:trusttunnel/common/theme/appearance_preferences.dart';
 import 'package:trusttunnel/widgets/aero/aero_widgets.dart';
+import 'package:trusttunnel/widgets/scenes/plate_style.dart';
 import 'package:trusttunnel/widgets/y2k/y2k_widgets.dart';
 
 /// Colors and cards of the statistics screen in the current style: the
@@ -76,6 +77,53 @@ class TrafficStyle {
       );
     }
     final dark = Theme.of(context).brightness == Brightness.dark;
+    final look = context.plateLook;
+    if (look != null) {
+      return TrafficStyle(
+        palette: switch ((look, dark)) {
+          (PlateLook.train, false) => const [
+            Color(0xFF1F6E8C),
+            Color(0xFFC2571A),
+            Color(0xFF2F7D4F),
+            Color(0xFF8A4F9E),
+            Color(0xFF9A7400),
+            Color(0xFFB23A48),
+          ],
+          (PlateLook.radio, false) => const [
+            Color(0xFF1E6E54),
+            Color(0xFFC1441F),
+            Color(0xFF96700F),
+            Color(0xFF33658A),
+            Color(0xFF7B4B94),
+            Color(0xFF8C4A2F),
+          ],
+          (PlateLook.aero2, false) => const [
+            Color(0xFF1476C6),
+            Color(0xFF4E8F14),
+            Color(0xFFC46A00),
+            Color(0xFF7E5BC9),
+            Color(0xFF008C9E),
+            Color(0xFFC94B83),
+          ],
+          (_, true) => [
+            look == PlateLook.aero2 ? const Color(0xFF7FC4FF) : const Color(0xFFFFC05A),
+            look == PlateLook.aero2 ? const Color(0xFFFFC05A) : const Color(0xFF6FC3E8),
+            const Color(0xFF8AD08C),
+            const Color(0xFFF0906E),
+            const Color(0xFFC3A2EE),
+            const Color(0xFF5FD0C0),
+          ],
+        },
+        others: colors.neutralDark.withValues(alpha: 0.55),
+        text: colors.neutralBlack,
+        muted: colors.neutralDark,
+        grid: colors.neutralDark.withValues(alpha: 0.2),
+        heat: colors.accent,
+        up: dark ? const Color(0xFFF0906E) : const Color(0xFFB8461A),
+        down: dark ? const Color(0xFF8AD08C) : const Color(0xFF2F7D4F),
+        radius: look == PlateLook.aero2 ? 22 : 12,
+      );
+    }
 
     return TrafficStyle(
       palette: dark
@@ -128,7 +176,7 @@ class TrafficCard extends StatelessWidget {
 
     return DecoratedBox(
       decoration: BoxDecoration(
-        color: colors.backgroundSystem,
+        color: context.isPlate ? Theme.of(context).cardTheme.color : colors.backgroundSystem,
         borderRadius: BorderRadius.circular(style.radius),
         border: AppearancePreferences.style.value == AppStyle.minimal
             ? Border.all(color: colors.neutralDark.withValues(alpha: 0.15))
@@ -152,6 +200,7 @@ class TrafficSegments<T> extends StatelessWidget {
     final style = TrafficStyle.of(context);
     final accent = style.palette.first;
     final y2k = context.isY2k;
+    final darkPlate = context.isPlateNight;
 
     return Wrap(
       spacing: 6,
@@ -164,7 +213,7 @@ class TrafficSegments<T> extends StatelessWidget {
             showCheckmark: false,
             onSelected: (_) => onChanged(value),
             labelStyle: TextStyle(
-              color: value == selected ? (y2k ? Y2kColors.ink : Colors.white) : style.text,
+              color: value == selected ? (y2k || darkPlate ? Y2kColors.ink : Colors.white) : style.text,
               fontWeight: value == selected ? FontWeight.w600 : FontWeight.w400,
             ),
             selectedColor: y2k ? Y2kColors.glow : accent,

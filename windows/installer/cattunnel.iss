@@ -37,6 +37,7 @@ WizardStyle=modern
 ; Updates replace files of a running app (and of trusttunnel_client.exe).
 CloseApplications=force
 RestartApplications=no
+ChangesAssociations=yes
 
 [Languages]
 Name: "ru"; MessagesFile: "compiler:Languages\Russian.isl"
@@ -51,6 +52,17 @@ Source: "{#BuildDir}\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs c
 [Icons]
 Name: "{autoprograms}\CatTunnel"; Filename: "{app}\cattunnel.exe"
 Name: "{autodesktop}\CatTunnel"; Filename: "{app}\cattunnel.exe"; Tasks: desktopicon
+
+[Registry]
+Root: HKCR; Subkey: "cattunnel"; ValueType: string; ValueName: ""; ValueData: "URL:CatTunnel Protocol"; Flags: uninsdeletekey
+Root: HKCR; Subkey: "cattunnel"; ValueType: string; ValueName: "URL Protocol"; ValueData: ""
+Root: HKCR; Subkey: "cattunnel\shell\open\command"; ValueType: string; ValueName: ""; ValueData: """{app}\cattunnel.exe"" ""%1"""
+Root: HKCR; Subkey: "tt"; ValueType: string; ValueName: ""; ValueData: "URL:CatTunnel Server Link"; Flags: uninsdeletekey
+Root: HKCR; Subkey: "tt"; ValueType: string; ValueName: "URL Protocol"; ValueData: ""
+Root: HKCR; Subkey: "tt\shell\open\command"; ValueType: string; ValueName: ""; ValueData: """{app}\cattunnel.exe"" ""%1"""
+Root: HKCR; Subkey: ".cattunnel"; ValueType: string; ValueName: ""; ValueData: "CatTunnel.SubscriptionFile"; Flags: uninsdeletevalue
+Root: HKCR; Subkey: "CatTunnel.SubscriptionFile"; ValueType: string; ValueName: ""; ValueData: "CatTunnel Subscription"; Flags: uninsdeletekey
+Root: HKCR; Subkey: "CatTunnel.SubscriptionFile\shell\open\command"; ValueType: string; ValueName: ""; ValueData: """{app}\cattunnel.exe"" ""%1"""
 
 [Run]
 ; Runs after a silent update too (no skipifsilent): the app comes back.

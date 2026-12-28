@@ -3,7 +3,10 @@ import 'package:flutter/widgets.dart';
 import 'package:trusttunnel/common/controller/widget/state_consumer.dart';
 import 'package:trusttunnel/common/error/model/presentation_exception.dart';
 import 'package:trusttunnel/common/extensions/context_extensions.dart';
+import 'package:trusttunnel/data/model/active_target.dart';
+import 'package:trusttunnel/data/model/chain.dart';
 import 'package:trusttunnel/data/model/server.dart';
+import 'package:trusttunnel/data/repository/chain_repository.dart';
 import 'package:trusttunnel/feature/server/servers/controller/servers_controller.dart';
 import 'package:trusttunnel/feature/server/servers/controller/servers_states.dart';
 import 'package:trusttunnel/feature/server/servers/widget/scope/servers_scope_aspect.dart';
@@ -11,7 +14,7 @@ import 'package:trusttunnel/feature/server/servers/widget/scope/servers_scope_co
 import 'package:trusttunnel/feature/settings/launch_and_connection/controller/auto_connect_on_launch_controller.dart';
 
 /// {@template products_scope_template}
-/// Provides Products controller to the widget tree
+/// Provides Servers and Chains controller to the widget tree.
 /// {@endtemplate}
 class ServersScope extends StatefulWidget {
   final Widget child;
@@ -46,7 +49,17 @@ class _ServersScopeState extends State<ServersScope> {
     super.initState();
 
     final repositoryFactory = context.repositoryFactory;
-    _controller = ServersController(repository: repositoryFactory.serverRepository);
+    ChainRepository? chainRepository;
+    try {
+      chainRepository = repositoryFactory.chainRepository;
+    } on Object {
+      // Minimal test fakes may not stub chainRepository.
+      chainRepository = null;
+    }
+    _controller = ServersController(
+      repository: repositoryFactory.serverRepository,
+      chainRepository: chainRepository,
+    );
     _autoConnectOnLaunchSettingsController = AutoConnectOnLaunchSettingsController(
       repository: repositoryFactory.autoConnectOnLaunchSettingsRepository,
     );
@@ -60,6 +73,7 @@ class _ServersScopeState extends State<ServersScope> {
     builder: (context, state, _) => _InheritedServersScope(
       state: state,
       pickServer: _selectServer,
+      pickChain: _selectChain,
       toggleFavorite: _controller.toggleFavorite,
       fetchServers: _controller.fetchServers,
       child: widget.child,
@@ -69,6 +83,13 @@ class _ServersScopeState extends State<ServersScope> {
   void _selectServer(String? serverId) {
     _autoConnectOnLaunchSettingsController.setLastServerId(serverId);
     _controller.selectServer(serverId);
+  }
+
+  void _selectChain(String? chainId) {
+    if (chainId != null) {
+      _autoConnectOnLaunchSettingsController.setLastServerId(null);
+    }
+    _controller.selectChain(chainId);
   }
 
   @override
@@ -86,6 +107,9 @@ class _InheritedServersScope extends InheritedModel<ServersScopeAspect> implemen
   final void Function(String? serverId) pickServer;
 
   @override
+  final void Function(String? chainId) pickChain;
+
+  @override
   final void Function(String serverId) toggleFavorite;
 
   @override
@@ -94,6 +118,7 @@ class _InheritedServersScope extends InheritedModel<ServersScopeAspect> implemen
   const _InheritedServersScope({
     required ServersState state,
     required this.pickServer,
+    required this.pickChain,
     required this.toggleFavorite,
     required this.fetchServers,
     required super.child,
@@ -103,7 +128,19 @@ class _InheritedServersScope extends InheritedModel<ServersScopeAspect> implemen
   List<Server> get servers => [..._state.servers];
 
   @override
+  List<Chain> get chains => [..._state.chains];
+
+  @override
   Server? get selectedServer => _state.selectedServer;
+
+  @override
+  Chain? get selectedChain => _state.selectedChain;
+
+  @override
+  ActiveTarget? get activeTarget => _state.activeTarget;
+
+  @override
+  ChainTarget resolveChain(Chain chain) => _state.resolveChain(chain);
 
   @override
   PresentationException? get error => _state.error;
@@ -132,8 +169,9 @@ class _InheritedServersScope extends InheritedModel<ServersScopeAspect> implemen
       hasAnyChanges |= switch (aspect) {
         ServersScopeAspect.loading => loading != oldWidget.loading,
         ServersScopeAspect.exception => error != oldWidget.error,
-        ServersScopeAspect.servers => !listEquals(servers, oldWidget.servers),
-        ServersScopeAspect.selectedServer => selectedServer != oldWidget.selectedServer,
+        ServersScopeAspect.servers => !listEquals(servers, oldWidget.servers) || !listEquals(chains, oldWidget.chains),
+        ServersScopeAspect.selectedServer =>
+          selectedServer != oldWidget.selectedServer || selectedChain != oldWidget.selectedChain,
       };
 
       if (hasAnyChanges) {

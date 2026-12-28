@@ -6,35 +6,9 @@ import 'package:trusttunnel/common/assets/assets_images.dart';
 import 'package:trusttunnel/common/assets/font_families.dart';
 import 'package:trusttunnel/data/model/vpn_state.dart';
 import 'package:trusttunnel/widgets/y2k/marsik_image.dart';
+import 'package:trusttunnel/widgets/y2k/y2k_style.dart';
 
-/// Colors of the «Y2K» style beyond the theme palette (ThemePalette.y2k).
-abstract final class Y2kColors {
-  static const ink = Color(0xFF02050D);
-  static const navy = Color(0xFF071A3A);
-  static const navyLight = Color(0xFF0B2A5C);
-  static const electric = Color(0xFF2F8CFF);
-  static const glow = Color(0xFF6FD3FF);
-  static const ice = Color(0xFFCFE8FF);
-  static const steel = Color(0xFF7FB6EA);
-  static const dim = Color(0xFF4F7FB0);
-  static const warn = Color(0xFFFF8A47);
-}
-
-/// Marks the «Y2K» theme (only its ThemeData carries it), so widgets can ask
-/// [Y2kContext.isY2k] and rebuild when the style changes.
-class Y2kStyle extends ThemeExtension<Y2kStyle> {
-  const Y2kStyle();
-
-  @override
-  Y2kStyle copyWith() => this;
-
-  @override
-  Y2kStyle lerp(Y2kStyle? other, double t) => this;
-}
-
-extension Y2kContext on BuildContext {
-  bool get isY2k => Theme.of(this).extension<Y2kStyle>() != null;
-}
+export 'package:trusttunnel/widgets/y2k/y2k_style.dart';
 
 /// The Y2K panel shape: top-right and bottom-left corners cut off.
 BeveledRectangleBorder y2kCut([double cut = 12, BorderSide side = BorderSide.none]) => BeveledRectangleBorder(
@@ -258,14 +232,32 @@ class Y2kChromeTitle extends StatefulWidget {
   State<Y2kChromeTitle> createState() => _Y2kChromeTitleState();
 }
 
-class _Y2kChromeTitleState extends State<Y2kChromeTitle> with SingleTickerProviderStateMixin {
+class _Y2kChromeTitleState extends State<Y2kChromeTitle>
+    with SingleTickerProviderStateMixin, WidgetsBindingObserver {
   // The glint takes the first ~18% of the cycle, then the title rests.
   late final AnimationController _shine = AnimationController(vsync: this, duration: const Duration(seconds: 7));
+  bool _still = false;
+
+  @override
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addObserver(this);
+  }
 
   @override
   void didChangeDependencies() {
     super.didChangeDependencies();
-    if (MediaQuery.of(context).disableAnimations) {
+    _still = MediaQuery.of(context).disableAnimations;
+    _syncShine();
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) => _syncShine();
+
+  void _syncShine() {
+    final lifecycle = WidgetsBinding.instance.lifecycleState;
+    final visible = lifecycle == null || lifecycle == AppLifecycleState.resumed;
+    if (_still || !visible) {
       _shine.stop();
     } else if (!_shine.isAnimating) {
       unawaited(_shine.repeat());
@@ -274,6 +266,7 @@ class _Y2kChromeTitleState extends State<Y2kChromeTitle> with SingleTickerProvid
 
   @override
   void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
     _shine.dispose();
     super.dispose();
   }
@@ -353,9 +346,16 @@ class Y2kConnectButton extends StatefulWidget {
   State<Y2kConnectButton> createState() => _Y2kConnectButtonState();
 }
 
-class _Y2kConnectButtonState extends State<Y2kConnectButton> with SingleTickerProviderStateMixin {
+class _Y2kConnectButtonState extends State<Y2kConnectButton>
+    with SingleTickerProviderStateMixin, WidgetsBindingObserver {
   late final AnimationController _spin = AnimationController(vsync: this, duration: const Duration(seconds: 14));
   bool _still = false;
+
+  @override
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addObserver(this);
+  }
 
   @override
   void didChangeDependencies() {
@@ -363,15 +363,25 @@ class _Y2kConnectButtonState extends State<Y2kConnectButton> with SingleTickerPr
     // Reduce motion already paints the rings still (turns = 0): the spin
     // controller must not keep scheduling frames on top of that.
     _still = MediaQuery.of(context).disableAnimations;
-    if (_still) {
+    _syncSpin();
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) => _syncSpin();
+
+  void _syncSpin() {
+    final lifecycle = WidgetsBinding.instance.lifecycleState;
+    final visible = lifecycle == null || lifecycle == AppLifecycleState.resumed;
+    if (_still || !visible) {
       _spin.stop();
     } else if (!_spin.isAnimating) {
-      _spin.repeat();
+      unawaited(_spin.repeat());
     }
   }
 
   @override
   void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
     _spin.dispose();
     super.dispose();
   }

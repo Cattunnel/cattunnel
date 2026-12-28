@@ -61,4 +61,39 @@ void main() {
     expect(added.id, 's1');
     expect(repository.refreshed, hasLength(1));
   });
+
+  test('exchange response keeps only https subscription and mirror URLs', () {
+    expect(
+      SubscriptionSyncService.filterExchangeUrls(
+        'https://a.example',
+        ['http://insecure.example/api/ct/t', 'file:///etc/passwd', 'https://good.example/api/ct/t'],
+        'http://fallback.example/api/ct/t',
+      ),
+      ['https://good.example/api/ct/t'],
+    );
+    expect(
+      SubscriptionSyncService.filterExchangeUrls(
+        'https://a.example',
+        ['http://insecure.example/api/ct/t'],
+        '/api/ct/t',
+      ),
+      ['https://a.example/api/ct/t'],
+    );
+    expect(
+      SubscriptionSyncService.filterExchangeUrls(
+        'https://a.example',
+        ['http://insecure.example/api/ct/t'],
+        '//evil.example/api/ct/t',
+      ),
+      isEmpty,
+    );
+    expect(
+      SubscriptionSyncService.filterExchangeUrls(
+        'http://a.example',
+        [],
+        '/api/ct/t',
+      ),
+      isEmpty,
+    );
+  });
 }

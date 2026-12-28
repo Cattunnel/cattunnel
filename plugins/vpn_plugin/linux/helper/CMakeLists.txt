@@ -16,7 +16,7 @@ file(READ "${CMAKE_CURRENT_SOURCE_DIR}/../../../../ENGINE_VERSION" ENGINE_VERSIO
 string(STRIP "${ENGINE_VERSION}" ENGINE_VERSION)
 add_compile_definitions(CATTUNNEL_ENGINE_VERSION="${ENGINE_VERSION}")
 
-add_library(helper_core STATIC config_guard.cpp cli_runner.cpp physical_link.cpp system_dns.cpp)
+add_library(helper_core STATIC chain_guard.cpp config_guard.cpp cli_runner.cpp physical_link.cpp system_dns.cpp)
 target_include_directories(helper_core PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}" "${CMAKE_CURRENT_SOURCE_DIR}/../../common")
 # The vendored headers aren't ours to keep warning-free.
 target_include_directories(helper_core SYSTEM PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/third_party")
@@ -32,7 +32,8 @@ if(HELPER_TESTS)
   FetchContent_Declare(googletest URL https://github.com/google/googletest/archive/refs/tags/v1.15.2.zip)
   set(INSTALL_GTEST OFF CACHE BOOL "" FORCE)
   FetchContent_MakeAvailable(googletest)
-  add_executable(helper_tests test/config_guard_test.cpp test/cli_runner_test.cpp test/system_dns_test.cpp ../../common/test/cli_output_test.cpp)
+  add_executable(helper_tests test/config_guard_test.cpp test/cli_runner_test.cpp test/system_dns_test.cpp test/chain_guard_test.cpp
+    ../../common/test/cli_output_test.cpp ../../common/test/client_chain_test.cpp)
   target_link_libraries(helper_tests PRIVATE helper_core gtest_main)
   # The app's side of the protocol (../helper_client.cc), tested against a fake helper.
   add_executable(helper_client_tests ../test/helper_client_test.cc ../helper_client.cc)

@@ -14,7 +14,7 @@ class _Paths extends PathProviderPlatform {
 
 void main() {
   testWidgets('startup removes legacy installer and stale shared log archives', (tester) async {
-    final temp = Directory('evidence').createTempSync('cache-startup-');
+    final temp = Directory.systemTemp.createTempSync('cache-startup-');
     addTearDown(() => temp.deleteSync(recursive: true));
     final previous = PathProviderPlatform.instance;
     PathProviderPlatform.instance = _Paths(temp.absolute.path);

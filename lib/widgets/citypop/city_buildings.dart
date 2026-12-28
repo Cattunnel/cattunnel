@@ -521,14 +521,19 @@ extension _FarGen on CityWorld {
     for (var i = 0; i < _litSign.length; i++) {
       if (_litSign[i].isEmpty) continue;
       final path = _rectsPath(_litSign[i]);
-      canvas.drawPath(
-        path,
-        Paint()
-          ..blendMode = BlendMode.plus
-          ..color = _c(_neon[i], 0.5)
-          ..maskFilter = MaskFilter.blur(BlurStyle.normal, 2.4 * u),
-      );
-      canvas.drawPath(path, Paint()..color = _c(_mixc(_neon[i], [255, 255, 255], 0.35), 0.92));
+      // Soft multi-step additive halo (replaces expensive MaskFilter.blur).
+      final haloPath = Path();
+      for (final r in _litSign[i]) {
+        haloPath.addOval(r.inflate(2.8 * u));
+      }
+      canvas
+        ..drawPath(
+          haloPath,
+          Paint()
+            ..blendMode = BlendMode.plus
+            ..color = _c(_neon[i], 0.24),
+        )
+        ..drawPath(path, Paint()..color = _c(_mixc(_neon[i], [255, 255, 255], 0.35), 0.92));
     }
     final vis = (0.25 + 0.75 * _sm(0.25, 0.7, _tod)) * (1 - _p.fault * 0.5);
     for (final b in _far) {

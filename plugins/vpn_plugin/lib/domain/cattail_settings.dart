@@ -20,6 +20,21 @@ abstract final class CattailSettings {
   static const minFrame = 48;
   static const maxFrame = 16448;
 
+  /// Bounds and default for `[endpoint.cattail] max_burst_bytes` (bytes per TLS-record burst).
+  static const minMaxBurstBytes = 512;
+  static const maxMaxBurstBytes = 16384;
+  static const defaultMaxBurstBytes = 16384;
+
+  /// True when [value] is within the allowed `max_burst_bytes` range (512..16384).
+  static bool isValidMaxBurstBytes(int value) => value >= minMaxBurstBytes && value <= maxMaxBurstBytes;
+
+  /// Normalize `max_burst_bytes`: null or 0 maps to [defaultMaxBurstBytes] (16384),
+  /// valid manual values in 512..16384 are kept, out-of-range values return null.
+  static int? normalizeMaxBurstBytes(int? value) {
+    if (value == null || value == 0) return defaultMaxBurstBytes;
+    return isValidMaxBurstBytes(value) ? value : null;
+  }
+
   static final _range = RegExp(r'^(\d{1,5})(?:-(\d{1,5}))?$');
 
   /// `20000-40000`, `443` or a list of them (commas or spaces) to the
@@ -41,12 +56,17 @@ abstract final class CattailSettings {
     return out.join(',');
   }
 
-  /// The endpoint key: base64 of 32 bytes, the same form as the NineLives
-  /// key (ConfigurationCodecKeys.isValidXhttpServerKey).
+  /// The public example key from docs/cattail.md: never a real endpoint key.
+  static const _exampleKey = 'g2fW9G91Lz7uboQGuUmXpHgApYSIGuxuf2GPPYoEQJ0=';
+
+  /// The endpoint key: base64 of 32 non-uniform random bytes, rejecting the
+  /// public example key (matches server and engine checks).
   static bool isValidKey(String key) {
-    if (key.length != 44) return false;
+    if (key.length != 44 || key == _exampleKey) return false;
     try {
-      return base64Decode(key).length == 32;
+      final bytes = base64Decode(key);
+      if (bytes.length != 32) return false;
+      return !bytes.every((b) => b == bytes.first);
     } on FormatException {
       return false;
     }

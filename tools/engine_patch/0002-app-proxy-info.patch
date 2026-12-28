@@ -1,0 +1,49 @@
+diff --git a/platform/android/lib/src/main/java/com/adguard/trusttunnel/VpnClient.kt b/platform/android/lib/src/main/java/com/adguard/trusttunnel/VpnClient.kt
+index 97abd30f..486321fc 100644
+--- a/platform/android/lib/src/main/java/com/adguard/trusttunnel/VpnClient.kt
++++ b/platform/android/lib/src/main/java/com/adguard/trusttunnel/VpnClient.kt
+@@ -59,6 +59,13 @@ class VpnClient (
+         notifyNetworkChangeNative(nativePtr, available);
+     }
+ 
++    fun getAppProxyInfo(): String? = synchronized(sync) {
++        if (nativePtr == 0L) {
++            return null
++        }
++        return getAppProxyInfoNative(nativePtr)
++    }
++
+     override fun close() = synchronized(sync) {
+         if (nativePtr.toInt() != 0) {
+             destroyNative(nativePtr);
+@@ -86,5 +93,6 @@ class VpnClient (
+     private external fun startNative(nativePtr: Long, tunFd: Int, fallIntoRecovery: Boolean): Boolean;
+     private external fun stopNative(nativePtr: Long);
+     private external fun notifyNetworkChangeNative(nativePtr: Long, available: Boolean);
++    private external fun getAppProxyInfoNative(nativePtr: Long): String?;
+     private external fun destroyNative(nativePtr: Long);
+ }
+diff --git a/platform/android/lib/src/main/java/com/adguard/trusttunnel/VpnService.kt b/platform/android/lib/src/main/java/com/adguard/trusttunnel/VpnService.kt
+--- a/platform/android/lib/src/main/java/com/adguard/trusttunnel/VpnService.kt
++++ b/platform/android/lib/src/main/java/com/adguard/trusttunnel/VpnService.kt
+@@ -37,6 +37,7 @@ class VpnService : android.net.VpnService(), VpnClientListener {
+         private var fileLogger: FileLogger? = null
+         private var initialized = false
+ 
++        @Volatile
+         private var vpnClient: VpnClient? = null
+         @Volatile
+         private var configStorage: VpnConfigStorage? = null
+@@ -207,6 +208,12 @@ class VpnService : android.net.VpnService(), VpnClientListener {
+             if (!initialized) return
+             fileLogger?.clearLogs()
+         }
++
++        /**
++         * Active internal loopback SOCKS5 app proxy (`APP_PROXY host=... port=... user=... pass=...`),
++         * or null when VPN is not connected or app proxy is disabled.
++         */
++        fun getAppProxyInfo(): String? = vpnClient?.getAppProxyInfo()
+     }
+ 
+     private var state = State.Stopped

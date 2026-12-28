@@ -1,6 +1,8 @@
 import 'package:trusttunnel/common/utils/display_name.dart';
+import 'package:trusttunnel/common/utils/upstream_protocol_encoder.dart';
 import 'package:trusttunnel/data/model/certificate.dart';
 import 'package:trusttunnel/data/model/server_data.dart';
+import 'package:trusttunnel/data/model/server_p2p_data.dart';
 import 'package:trusttunnel/data/model/vpn_protocol.dart';
 import 'package:vpn_plugin/domain/configuration_codec.dart';
 import 'package:vpn_plugin/models/configuration.dart';
@@ -10,7 +12,7 @@ import 'package:vpn_plugin/models/upstream_protocol.dart';
 /// A new (unsaved) server from a decoded `tt://` link or config file.
 ServerData serverDataFromEndpoint(Endpoint endpoint, {required String routingProfileId}) => ServerData.empty(
   name: sanitizeDisplayName(endpoint.name),
-  ipAddress: endpoint.addresses.first,
+  ipAddress: endpoint.addresses.isEmpty ? '' : endpoint.addresses.first,
   domain: endpoint.hostName,
   username: endpoint.username,
   password: endpoint.password,
@@ -38,6 +40,12 @@ ServerData serverDataFromEndpoint(Endpoint endpoint, {required String routingPro
   xhttpEnabled: endpoint.xhttpEnabled,
   xhttpPath: endpoint.xhttpPath,
   xhttpServerKey: endpoint.xhttpServerKey,
+  xhttpPadFrames: endpoint.xhttpPadFrames,
+  xhttpPadMinBytes: endpoint.xhttpPadMinBytes,
+  xhttpPadMaxBytes: endpoint.xhttpPadMaxBytes,
+  xhttpPadBudget: endpoint.xhttpPadBudget,
+  transportTuning: endpoint.tuning,
+  transportLimits: endpoint.tuning,
   sniPool: endpoint.sniPool,
   rotationAddresses: endpoint.rotationAddresses,
   rotationEnabled: endpoint.rotationEnabled,
@@ -56,6 +64,61 @@ ServerData serverDataFromEndpoint(Endpoint endpoint, {required String routingPro
           data: endpoint.certificate,
         ),
   customSni: endpoint.customSni,
+  p2p: endpoint.p2p == null ? null : ServerP2pData.fromPlugin(endpoint.p2p!),
+);
+
+/// Converts a saved [ServerData] into an [Endpoint] for `tt://` deep-link export,
+/// preserving NineLives, CatTail, rotation, and expert settings.
+Endpoint endpointFromServerData(ServerData server) => Endpoint(
+  name: server.name,
+  hostName: server.domain,
+  hasIpv6: server.ipv6,
+  antiDpi: server.antiDpi,
+  antiDpiMode: server.antiDpiMode,
+  tlsProfile: server.tlsProfile,
+  clientRandomAuthKey: server.tlsAuthKey,
+  // A string left over from an earlier custom pick stays local.
+  antiDpiDesync: server.engineAntiDpiDesync,
+  h2PaddingFrames: server.h2PaddingFrames,
+  h2PaddingFramesMin: server.h2PaddingFramesMin,
+  h2PaddingPerStream: server.h2PaddingPerStream,
+  h2PaddingMinBytes: server.h2PaddingMinBytes,
+  h2PaddingMaxBytes: server.h2PaddingMaxBytes,
+  h2PaddingStreamBytes: server.h2PaddingStreamBytes,
+  h2PaddingSessionBytes: server.h2PaddingSessionBytes,
+  keepaliveIntervalSecs: server.keepaliveIntervalSecs,
+  keepaliveSignal: server.keepaliveSignal,
+  sessionLifetimeSecs: server.sessionLifetimeSecs,
+  xhttpEnabled: server.xhttpEnabled,
+  xhttpPath: server.xhttpPath,
+  xhttpServerKey: server.xhttpServerKey,
+  xhttpPadFrames: server.xhttpPadFrames,
+  xhttpPadMinBytes: server.xhttpPadMinBytes,
+  xhttpPadMaxBytes: server.xhttpPadMaxBytes,
+  xhttpPadBudget: server.xhttpPadBudget,
+  tuning: server.effectiveTransportTuning,
+  blockQuic: server.blockQuic,
+  ruExit: server.ruExit,
+  certificate: server.certificate?.data ?? '',
+  // Ignore legacy fixed prefixes stored before 1.5.9.
+  // ignore: avoid_redundant_argument_values
+  clientRandom: '',
+  customSni: server.customSni ?? '',
+  sniPool: server.sniPool,
+  rotationAddresses: server.rotationAddresses,
+  rotationEnabled: server.rotationEnabled,
+  rotationMinSecs: server.rotationMinSecs,
+  rotationMaxSecs: server.rotationMaxSecs,
+  cattailEnabled: server.cattailEnabled,
+  cattailPorts: server.cattailPorts,
+  cattailKey: server.cattailKey,
+  cattailPattern: server.cattailPattern,
+  username: server.username,
+  password: server.password,
+  addresses: server.ipAddress.isEmpty ? const [] : [server.ipAddress],
+  dnsUpStreams: server.dnsServers,
+  upStreamProtocol: UpStreamProtocolEncoder().convert(server.vpnProtocol),
+  p2p: server.p2p?.toShareablePlugin(),
 );
 
 /// A new server from a trusttunnel_client config (TOML) - what the bot's
@@ -72,7 +135,7 @@ ServerData serverDataFromConfigFile(String config, {required String routingProfi
   }
   final endpoint = configuration.endpoint;
   if (endpoint.hostName.isEmpty ||
-      endpoint.addresses.isEmpty ||
+      (endpoint.addresses.isEmpty && endpoint.p2p == null) ||
       endpoint.username.isEmpty ||
       endpoint.password.isEmpty) {
     throw const FormatException('The config has no [endpoint] with hostname, addresses, username and password');

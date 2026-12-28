@@ -5,25 +5,34 @@ import 'dart:io';
 import 'package:collection/collection.dart';
 import 'package:flutter/foundation.dart';
 import 'package:shared_preferences/shared_preferences.dart';
+import 'package:trusttunnel/common/utils/host_port.dart';
 import 'package:trusttunnel/common/utils/physical_net.dart';
 import 'package:trusttunnel/data/domain/subscription_sync_service.dart';
+import 'package:trusttunnel/data/model/active_target.dart';
 import 'package:trusttunnel/data/model/server.dart';
 import 'package:trusttunnel/data/model/subscription_data.dart';
+import 'package:trusttunnel/data/model/vpn_protocol.dart';
 import 'package:trusttunnel/data/repository/server_repository.dart';
 import 'package:trusttunnel/data/repository/subscription_repository.dart';
 import 'package:trusttunnel/feature/server/servers/domain/server_latency_tester.dart';
 import 'package:trusttunnel/feature/vpn/domain/anti_dpi_auto.dart';
 import 'package:trusttunnel/feature/vpn/domain/connect_failures.dart';
+import 'package:trusttunnel/feature/vpn/domain/h2_connect_probe.dart';
 import 'package:trusttunnel/feature/vpn/domain/net_diagnostics.dart';
 import 'package:trusttunnel/feature/vpn/domain/network_fingerprint.dart';
 import 'package:trusttunnel/feature/vpn/domain/network_state.dart';
+import 'package:trusttunnel/feature/vpn/domain/networks_memory.dart';
 import 'package:trusttunnel/feature/vpn/domain/server_tls.dart';
 import 'package:vpn_plugin/models/connect_failure.dart';
 import 'package:vpn_plugin/models/net_diagnostic.dart';
 
-enum DiagnosisStep { internet, server, tls, access }
+enum DiagnosisStep { internet, dns, server, tls, access }
 
 enum DiagnosisStepStatus { pending, running, ok, failed, skipped }
+
+/// Inline DNS failure note displayed on the "Server name" step even when the
+/// last working address succeeded.
+enum DnsNote { silent, lying }
 
 enum DiagnosisVerdict {
   /// The system says there is no network.
@@ -84,6 +93,41 @@ enum DiagnosisVerdict {
   /// (ConnectFailures): a filter froze the address for a couple of minutes.
   /// Not probed - each handshake would keep it frozen.
   addressFrozen,
+
+  /// Something else answered at the server's address: its certificate is not
+  /// our server's. The credentials were not sent.
+  foreignServer,
+
+  /// Home (P2P): the home device is not registered at the introducing services.
+  p2pOffline,
+
+  /// Home (P2P): no introducing service answered.
+  p2pNoService,
+
+  /// Home (P2P): the home is online, but NAT did not allow a direct path.
+  p2pNoPath,
+
+  /// Home (P2P): no services are set and the home did not answer at its known address.
+  p2pNoAnswer,
+
+  /// DNS of this network did not answer; fell back to the last working IP.
+  dnsSilent,
+
+  /// DNS of this network gave a bogus/foreign IP; fell back to the last working IP.
+  dnsLying,
+
+  /// DNS did not answer and no previously working IP is saved yet.
+  dnsNoSavedAddress,
+
+  /// The key's port did not answer TCP, while another port on the same IP
+  /// (from another key of the user) is open.
+  portBlocked,
+
+  /// Connected under another SNI name of the same server (from sniPool).
+  sniBlocked,
+
+  /// HTTP/3 (QUIC) key did not pass, while TCP to the same server works.
+  udpBlocked,
 }
 
 class ConnectionDiagnosis {
@@ -93,23 +137,56 @@ class ConnectionDiagnosis {
   final Server? updatedServer;
 
   /// Another server of the same subscription that accepted a TCP connection
-  /// right now, offered when the current one looks blocked.
+  /// right now, offered when the current one looks blocked (or the key on
+  /// another open port of the same server for [DiagnosisVerdict.portBlocked]).
   final Server? alternative;
+
+  /// A NineLives key of the same subscription offered when the connection is
+  /// cut after the first kilobytes.
+  final Server? nineLivesAlternative;
 
   /// What the engine said about the last session to this server, when it
   /// said something about the path rather than about the credentials.
   final NetDiagnostic? engine;
 
+  /// Raw engine failure code (e.g. P2P or chain proxy failure) when the
+  /// diagnosis comes directly from the engine without active probes.
+  final ConnectFailure? engineFailure;
+
   /// What the anti-DPI "auto" ended with while the dialog was waiting, if
   /// that round was for this server.
   final AntiDpiRound? auto;
+
+  /// Whether our server's certificate was there; null when nobody looked.
+  final bool? ownCertificate;
+
+  /// Closed / open ports on the same server for [DiagnosisVerdict.portBlocked].
+  final int? closedPort;
+  final int? openPort;
+
+  /// Fallback IP that succeeded when DNS failed, or the new IP after a move.
+  final String? resolvedIp;
+
+  /// Working SNI name confirmed for [DiagnosisVerdict.sniBlocked].
+  final String? workingSni;
+
+  /// Optional DNS note shown next to the "Server name" step.
+  final DnsNote? dnsNote;
 
   const ConnectionDiagnosis({
     required this.verdict,
     this.updatedServer,
     this.alternative,
+    this.nineLivesAlternative,
     this.engine,
+    this.engineFailure,
     this.auto,
+    this.ownCertificate,
+    this.closedPort,
+    this.openPort,
+    this.resolvedIp,
+    this.workingSni,
+    this.dnsNote,
   });
 }
 
@@ -131,7 +208,16 @@ class _ServerProbe {
   /// The device clock is outside the validity of the certificate it showed.
   final bool clockWrong;
 
-  const _ServerProbe({required this.reached, this.auth = _AuthOutcome.unknown, this.clockWrong = false});
+  /// True for our server's certificate, false for somebody else's, null when
+  /// there was none or it could not be told.
+  final bool? ownCertificate;
+
+  const _ServerProbe({
+    required this.reached,
+    this.auth = _AuthOutcome.unknown,
+    this.clockWrong = false,
+    this.ownCertificate,
+  });
 }
 
 /// {@template connection_diagnostics}
@@ -187,6 +273,8 @@ class ConnectionDiagnostics {
     DiagnosisVerdict.serverRefused,
     DiagnosisVerdict.tlsBlocked,
     DiagnosisVerdict.trafficBlocked,
+    DiagnosisVerdict.portBlocked,
+    DiagnosisVerdict.udpBlocked,
   };
 
   final SubscriptionRepository _subscriptionRepository;
@@ -198,38 +286,168 @@ class ConnectionDiagnostics {
   /// the plain connection.
   final SharedPreferences? _preferences;
 
+  final Future<String?> Function(Server server)? _lastAddress;
+  final Future<void> Function(Server server, String ip)? _saveAddress;
+  final Future<List<InternetAddress>> Function(String host)? _lookup;
+
   const ConnectionDiagnostics({
     required SubscriptionRepository subscriptionRepository,
     required ServerRepository serverRepository,
     bool trustUserCas = false,
     SharedPreferences? preferences,
+    Future<String?> Function(Server server)? lastAddress,
+    Future<void> Function(Server server, String ip)? saveAddress,
+    Future<List<InternetAddress>> Function(String host)? lookup,
   }) : _subscriptionRepository = subscriptionRepository,
        _serverRepository = serverRepository,
        _trustUserCas = trustUserCas,
-       _preferences = preferences;
+       _preferences = preferences,
+       _lastAddress = lastAddress,
+       _saveAddress = saveAddress,
+       _lookup = lookup;
+
+  /// Diagnoses any [ActiveTarget] (ordinary server, Home P2P, or 2-hop chain).
+  Future<ConnectionDiagnosis> runTarget(
+    ActiveTarget target, {
+    required List<Server> otherServers,
+    required void Function(DiagnosisStep step, DiagnosisStepStatus status) onStep,
+    String? ip,
+  }) => switch (target) {
+    OrdinaryServerTarget(:final server) => run(server, otherServers: otherServers, onStep: onStep, ip: ip),
+    HomeServerTarget(:final server) => run(server, otherServers: const [], onStep: onStep),
+    ChainTarget() => runChain(target, onStep: onStep),
+  };
+
+  /// Diagnoses a 2-hop chain without ever sending direct TCP/TLS probes to the
+  /// second hop (doing so would reveal the second server's IP to the ISP).
+  ///
+  /// Hop 2 relies strictly on engine failure/diagnostic events; chains never
+  /// offer an alternative server.
+  Future<ConnectionDiagnosis> runChain(
+    ChainTarget target, {
+    required void Function(DiagnosisStep step, DiagnosisStepStatus status) onStep,
+  }) async {
+    void skipAll() {
+      for (final step in DiagnosisStep.values) {
+        onStep(step, DiagnosisStepStatus.skipped);
+      }
+    }
+
+    final first = target.firstServer;
+    final second = target.secondServer;
+    if (first == null || second == null) {
+      skipAll();
+
+      return const ConnectionDiagnosis(verdict: DiagnosisVerdict.inconclusive);
+    }
+
+    onStep(DiagnosisStep.internet, DiagnosisStepStatus.running);
+    final network = await NetworkStates.current();
+    switch (network) {
+      case NetworkState.none || NetworkState.captivePortal:
+        onStep(DiagnosisStep.internet, DiagnosisStepStatus.failed);
+        for (final later in DiagnosisStep.values.where((s) => s.index > DiagnosisStep.internet.index)) {
+          onStep(later, DiagnosisStepStatus.skipped);
+        }
+
+        return ConnectionDiagnosis(
+          verdict: network == NetworkState.captivePortal ? DiagnosisVerdict.captivePortal : DiagnosisVerdict.noInternet,
+        );
+      case NetworkState.validated:
+        onStep(DiagnosisStep.internet, DiagnosisStepStatus.ok);
+      case NetworkState.unvalidated || NetworkState.unknown:
+        onStep(DiagnosisStep.internet, DiagnosisStepStatus.skipped);
+    }
+
+    // Engine's own words for the chain / second hop: never probe hop 2 directly.
+    final hop2Failure =
+        ConnectFailures.recent(target.targetKey, within: engineFailureWindow) ??
+        ConnectFailures.recent(second.id, within: engineFailureWindow);
+    if (hop2Failure != null) {
+      final verdict = switch (hop2Failure) {
+        ConnectFailure.proxyServerRefused => DiagnosisVerdict.serverRefused,
+        ConnectFailure.proxyServerTimeout || ConnectFailure.proxyServerUnreachable => DiagnosisVerdict.serverTimeout,
+        ConnectFailure.helloReset => DiagnosisVerdict.tlsBlocked,
+        ConnectFailure.helloNoAnswer => DiagnosisVerdict.addressFrozen,
+        ConnectFailure.p2pOffline => DiagnosisVerdict.p2pOffline,
+        ConnectFailure.p2pNoService => DiagnosisVerdict.p2pNoService,
+        ConnectFailure.p2pNoPath => DiagnosisVerdict.p2pNoPath,
+        ConnectFailure.p2pNoAnswer => DiagnosisVerdict.p2pNoAnswer,
+        ConnectFailure.connect ||
+        ConnectFailure.proxyConfig ||
+        ConnectFailure.proxyUnreachable ||
+        ConnectFailure.proxyAuth ||
+        ConnectFailure.proxyError => DiagnosisVerdict.inconclusive,
+      };
+      onStep(DiagnosisStep.dns, DiagnosisStepStatus.skipped);
+      onStep(DiagnosisStep.server, DiagnosisStepStatus.failed);
+      onStep(DiagnosisStep.tls, DiagnosisStepStatus.skipped);
+      onStep(DiagnosisStep.access, DiagnosisStepStatus.skipped);
+
+      return ConnectionDiagnosis(verdict: verdict, engineFailure: hop2Failure);
+    }
+
+    final hop2Diag =
+        NetDiagnostics.recent(target.targetKey, within: NetDiagnostics.freshWindow) ??
+        NetDiagnostics.recent(second.id, within: NetDiagnostics.freshWindow);
+    if (hop2Diag != null && isCutVerdict(hop2Diag)) {
+      for (final later in DiagnosisStep.values.where((s) => s.index > DiagnosisStep.internet.index)) {
+        onStep(later, DiagnosisStepStatus.skipped);
+      }
+
+      return ConnectionDiagnosis(verdict: DiagnosisVerdict.networkCuts, engine: hop2Diag);
+    }
+
+    // Only hop 1 may be checked (if hop 1 is P2P, _runP2p sends zero probes too);
+    // hop 2 is never probed and no alternative server is offered.
+    if (first.serverData.isP2p) {
+      return _runP2p(first, onStep: onStep);
+    }
+
+    final hop1Failure = ConnectFailures.recent(first.id, within: engineFailureWindow);
+    final hop1Diag = NetDiagnostics.recent(first.id, within: NetDiagnostics.freshWindow);
+    if (hop1Failure != null || (hop1Diag != null && isCutVerdict(hop1Diag)) || ConnectFailures.isFrozen(first.serverData.ipAddress)) {
+      return run(first, otherServers: const [], onStep: onStep);
+    }
+
+    onStep(DiagnosisStep.dns, DiagnosisStepStatus.skipped);
+    onStep(DiagnosisStep.server, DiagnosisStepStatus.skipped);
+    onStep(DiagnosisStep.tls, DiagnosisStepStatus.skipped);
+    onStep(DiagnosisStep.access, DiagnosisStepStatus.skipped);
+
+    return const ConnectionDiagnosis(verdict: DiagnosisVerdict.inconclusive);
+  }
 
   /// {@macro connection_diagnostics}
   ///
   /// [onStep] reports progress for the UI; [otherServers] are candidates for
-  /// [ConnectionDiagnosis.alternative].
+  /// [ConnectionDiagnosis.alternative]. [ip]: ask this address instead of the
+  /// one the server's name resolves to.
   Future<ConnectionDiagnosis> run(
     Server server, {
     required List<Server> otherServers,
     required void Function(DiagnosisStep step, DiagnosisStepStatus status) onStep,
+    String? ip,
   }) async {
+    // Doctor finding 7: a Home (P2P) server has no direct server TCP endpoint
+    // (the key's address belongs to an introducing service). Use only the
+    // engine's words/codes and send zero TCP/TLS probes.
+    if (server.serverData.isP2p) {
+      return _runP2p(server, onStep: onStep);
+    }
     final fingerprint = await NetworkFingerprints.current(kind: await AntiDpiAuto.networkKind());
     final kind = fingerprint.kind;
     final network = fingerprint.key;
     // The address and the network too: a verdict for the old one says
     // nothing once the user or the subscription has changed it, and the
     // same server may be cut in one network and fine in another.
-    final cacheKey = '${server.id}|${server.serverData.ipAddress}|$network';
-    if (ConnectFailures.isFrozen(server.id)) {
+    final cacheKey = '${server.id}|${server.serverData.ipAddress}|${ip ?? ''}|$network';
+    await _learnAddresses([server, ...otherServers]);
+    if (ConnectFailures.isFrozen(server.serverData.ipAddress) || ip != null && ConnectFailures.isFrozen(ip)) {
       for (final step in DiagnosisStep.values) {
         onStep(step, DiagnosisStepStatus.skipped);
       }
 
-      // Other servers are other addresses: one handshake each is fine.
       return ConnectionDiagnosis(
         verdict: DiagnosisVerdict.addressFrozen,
         alternative: await _findWorkingServer(otherServers),
@@ -282,12 +500,76 @@ class ConnectionDiagnostics {
       return const ConnectionDiagnosis(verdict: DiagnosisVerdict.bypassNeeded);
     }
 
-    final diagnosis = await _run(server, otherServers: otherServers, onStep: onStep);
+    final diagnosis = await _run(server, otherServers: otherServers, onStep: onStep, ip: ip, network: network);
     if (_networkVerdicts.contains(diagnosis.verdict)) {
       _recentVerdicts[cacheKey] = (DateTime.now(), diagnosis);
     }
+    await _rememberNetworkFinding(server, network: network, diagnosis: diagnosis);
 
     return diagnosis;
+  }
+
+  Future<void> _rememberNetworkFinding(
+    Server server, {
+    required String network,
+    required ConnectionDiagnosis diagnosis,
+  }) async {
+    final prefs = _preferences;
+    if (prefs == null || network.isEmpty) return;
+    final reason = switch (diagnosis.verdict) {
+      DiagnosisVerdict.dnsSilent => 'dns_silent',
+      DiagnosisVerdict.dnsLying => 'dns_lying',
+      DiagnosisVerdict.portBlocked => 'port_blocked',
+      DiagnosisVerdict.tlsBlocked => 'tls_blocked',
+      DiagnosisVerdict.sniBlocked => 'sni_blocked',
+      DiagnosisVerdict.networkCuts when diagnosis.engine?.isCut == true => 'cut_after_bytes',
+      DiagnosisVerdict.udpBlocked => 'udp_blocked',
+      DiagnosisVerdict.serverTimeout => 'address_blocked',
+      DiagnosisVerdict.addressFrozen => 'address_frozen',
+      _ => null,
+    };
+    if (reason != null) {
+      await NetworksMemory.rememberReason(prefs, serverId: server.id, network: network, reason: reason);
+    }
+    if (diagnosis.workingSni != null && diagnosis.workingSni!.isNotEmpty) {
+      await NetworksMemory.rememberSni(prefs, serverId: server.id, network: network, sni: diagnosis.workingSni!);
+    }
+  }
+
+  /// Another key of the same subscription that uses NineLives (XHTTP), offered
+  /// as a manual button when connections break after the first kilobytes.
+  static Server? _findNineLivesAlternative(Server current, List<Server> otherServers) {
+    final sub = current.serverData.subscriptionName;
+    final subId = current.serverData.subscriptionId;
+    for (final other in otherServers) {
+      if (other.id == current.id || other.serverData.isP2p) continue;
+      if (!other.serverData.xhttpEnabled) continue;
+      final sameSub =
+          (subId != null && other.serverData.subscriptionId == subId) ||
+          (sub != null && other.serverData.subscriptionName == sub);
+      if (sameSub) return other;
+    }
+
+    return null;
+  }
+
+  static bool _isNowhereAddress(InternetAddress address) {
+    if (address.isLoopback || address.isLinkLocal || address.isMulticast) return true;
+    final raw = address.rawAddress;
+    if (raw.every((byte) => byte == 0)) return true;
+    if (raw.length == 16) return raw[0] & 0xfe == 0xfc;
+
+    return raw[0] == 10 ||
+        (raw[0] == 172 && raw[1] & 0xf0 == 16) ||
+        (raw[0] == 192 && raw[1] == 168) ||
+        (raw[0] == 100 && raw[1] & 0xc0 == 64);
+  }
+
+  static bool _isPrivateOrFakeIp(InternetAddress address) {
+    if (_isNowhereAddress(address)) return true;
+    final raw = address.rawAddress;
+
+    return raw.length == 4 && raw[0] == 198 && raw[1] & 0xfe == 18;
   }
 
   /// How long the engine's own failed attempt (ConnectFailures) stands for
@@ -305,6 +587,8 @@ class ConnectionDiagnostics {
     Server server, {
     required List<Server> otherServers,
     required void Function(DiagnosisStep step, DiagnosisStepStatus status) onStep,
+    required String? ip,
+    required String network,
   }) async {
     void skipFrom(DiagnosisStep step) {
       for (final later in DiagnosisStep.values.where((s) => s.index > step.index)) {
@@ -333,26 +617,21 @@ class ConnectionDiagnostics {
         verdict: DiagnosisVerdict.networkCuts,
         engine: engine,
         alternative: await _findWorkingServer(otherServers),
+        nineLivesAlternative: engine.isCut ? _findNineLivesAlternative(server, otherServers) : null,
       );
     }
 
     // 1. Internet at all: the system's word, and only the system's.
-    //
-    // Android checks the network itself (whether it reaches the internet,
-    // whether it is a login page) and that costs no packet of ours. Where
-    // the system has not checked, or there is no such signal (the desktop),
-    // the step says "not checked" and the server itself is asked next: a
-    // probe to a reference host would be a packet to someone else's host.
     onStep(DiagnosisStep.internet, DiagnosisStepStatus.running);
-    final network = await NetworkStates.current();
-    switch (network) {
+    final netState = await NetworkStates.current();
+    switch (netState) {
       case NetworkState.none || NetworkState.captivePortal:
         onStep(DiagnosisStep.internet, DiagnosisStepStatus.failed);
         skipFrom(DiagnosisStep.internet);
 
         // No network: another server would not help either.
         return ConnectionDiagnosis(
-          verdict: network == NetworkState.captivePortal ? DiagnosisVerdict.captivePortal : DiagnosisVerdict.noInternet,
+          verdict: netState == NetworkState.captivePortal ? DiagnosisVerdict.captivePortal : DiagnosisVerdict.noInternet,
         );
       case NetworkState.validated:
         onStep(DiagnosisStep.internet, DiagnosisStepStatus.ok);
@@ -360,24 +639,87 @@ class ConnectionDiagnostics {
         onStep(DiagnosisStep.internet, DiagnosisStepStatus.skipped);
     }
 
-    // 2. What the engine itself got from the server a moment ago. The
-    // engine keeps trying underneath this window: our own ClientHello now
-    // would be a second handshake to the same address at the same time,
-    // which is what a filter's "freeze" keys on (task 41). So a handshake
-    // the engine already saw reset is the answer, without asking again.
+    // 2. What the engine itself got from the server a moment ago.
     final engineFailure = ConnectFailures.recent(server.id, within: engineFailureWindow);
     if (engineFailure == ConnectFailure.helloReset) {
+      onStep(DiagnosisStep.dns, DiagnosisStepStatus.skipped);
       onStep(DiagnosisStep.server, DiagnosisStepStatus.ok);
 
       return networkFailure(DiagnosisStep.tls, DiagnosisVerdict.tlsBlocked);
     }
 
+    // 2.5. Server name -> address (ordinary DNS). If the key already uses a
+    // numeric IP (or an explicit IP override was passed), no lookup is needed.
+    final (keyHost, port) = ServerLatencyTester.parseAddress(server.serverData.ipAddress);
+    final hostName = ip == null ? serverNameOf(keyHost) : null;
+    String host = ip ?? keyHost;
+    String? savedIp;
+    DnsNote? dnsNote;
+    var isMovedCandidate = false;
+
+    if (hostName == null) {
+      onStep(DiagnosisStep.dns, DiagnosisStepStatus.ok);
+    } else {
+      onStep(DiagnosisStep.dns, DiagnosisStepStatus.running);
+      savedIp = await _safeLastAddress(server);
+      List<InternetAddress> found;
+      try {
+        final resolver = _lookup ?? InternetAddress.lookup;
+        found = await resolver(hostName).timeout(const Duration(seconds: 3));
+      } on Object {
+        found = const [];
+      }
+      final usable = found.where((a) => !_isNowhereAddress(a)).map((a) => a.address).toList();
+      if (usable.isNotEmpty) {
+        ConnectFailures.learn(hostName, [...usable, if (savedIp != null) savedIp]);
+      }
+
+      if (found.isEmpty) {
+        onStep(DiagnosisStep.dns, DiagnosisStepStatus.failed);
+        if (savedIp == null || savedIp.isEmpty) {
+          skipFrom(DiagnosisStep.dns);
+
+          return const ConnectionDiagnosis(verdict: DiagnosisVerdict.dnsNoSavedAddress, dnsNote: DnsNote.silent);
+        }
+        dnsNote = DnsNote.silent;
+        host = savedIp;
+      } else if (usable.isEmpty) {
+        onStep(DiagnosisStep.dns, DiagnosisStepStatus.failed);
+        if (savedIp == null || savedIp.isEmpty) {
+          skipFrom(DiagnosisStep.dns);
+
+          return const ConnectionDiagnosis(verdict: DiagnosisVerdict.dnsNoSavedAddress, dnsNote: DnsNote.lying);
+        }
+        dnsNote = DnsNote.lying;
+        host = savedIp;
+      } else {
+        host = savedIp != null && usable.contains(savedIp) ? savedIp : usable.first;
+        isMovedCandidate = savedIp != null && !usable.contains(savedIp);
+        onStep(DiagnosisStep.dns, DiagnosisStepStatus.ok);
+      }
+    }
+
     // 3. TCP to the server itself: a TCP connect carries no handshake and
     // no name, and tells a refusal from silence.
     onStep(DiagnosisStep.server, DiagnosisStepStatus.running);
-    final (host, port) = ServerLatencyTester.parseAddress(server.serverData.ipAddress);
     final tcp = await _tcp(host, port);
     if (tcp != _ProbeOutcome.ok) {
+      // Check other ports of the SAME server from the user's own keys
+      // (never hardcoded ports).
+      final openPortMatch = await _findOpenPortOnSameServer(server, host: host, keyHost: keyHost, closedPort: port, otherServers: otherServers);
+      if (openPortMatch != null) {
+        onStep(DiagnosisStep.server, DiagnosisStepStatus.failed);
+        skipFrom(DiagnosisStep.server);
+
+        return ConnectionDiagnosis(
+          verdict: DiagnosisVerdict.portBlocked,
+          closedPort: port,
+          openPort: openPortMatch.$2,
+          alternative: openPortMatch.$1,
+          dnsNote: dnsNote,
+        );
+      }
+
       return networkFailure(
         DiagnosisStep.server,
         tcp == _ProbeOutcome.refused ? DiagnosisVerdict.serverRefused : DiagnosisVerdict.serverTimeout,
@@ -385,10 +727,17 @@ class ConnectionDiagnostics {
     }
     onStep(DiagnosisStep.server, DiagnosisStepStatus.ok);
 
-    // 4. TLS with our SNI, to our server only. Whether the filter keys on
-    // the name or on the address is not asked: that would take our name to
-    // someone else's host. The certificate it shows also tells whether the
-    // device clock is off (the clock has no other honest source here).
+    // UDP blocked check: HTTP/3 (QUIC) key failed to connect at engine level,
+    // while TCP to the same server succeeded (1 TCP probe, 0 extra TLS).
+    if (server.serverData.vpnProtocol == VpnProtocol.quic &&
+        dnsNote == null &&
+        engineFailure == ConnectFailure.connect) {
+      skipFrom(DiagnosisStep.server);
+
+      return const ConnectionDiagnosis(verdict: DiagnosisVerdict.udpBlocked);
+    }
+
+    // 4. TLS with our SNI, to our server only. One handshake per IP.
     onStep(DiagnosisStep.tls, DiagnosisStepStatus.running);
     final sni = ServerTls.sniOf(server);
     final probe = await _probeServer(server, host, port, sni: sni);
@@ -398,9 +747,58 @@ class ConnectionDiagnostics {
 
       return const ConnectionDiagnosis(verdict: DiagnosisVerdict.clockWrong);
     }
+    if (probe.ownCertificate == false) {
+      // If DNS returned a new IP that showed a foreign cert, try the saved IP
+      // once (1 handshake on that IP): if ours answers there, DNS lied.
+      if (isMovedCandidate && savedIp != null && savedIp.isNotEmpty && !ConnectFailures.isFrozen(savedIp)) {
+        final fallbackProbe = await _probeServer(server, savedIp, port, sni: sni);
+        if (fallbackProbe.ownCertificate == true) {
+          onStep(DiagnosisStep.dns, DiagnosisStepStatus.failed);
+          onStep(DiagnosisStep.tls, DiagnosisStepStatus.ok);
+          onStep(DiagnosisStep.access, DiagnosisStepStatus.ok);
+
+          return ConnectionDiagnosis(
+            verdict: DiagnosisVerdict.dnsLying,
+            dnsNote: DnsNote.lying,
+            resolvedIp: savedIp,
+            ownCertificate: true,
+          );
+        }
+      }
+      onStep(DiagnosisStep.tls, DiagnosisStepStatus.failed);
+      skipFrom(DiagnosisStep.tls);
+
+      return const ConnectionDiagnosis(verdict: DiagnosisVerdict.foreignServer, ownCertificate: false);
+    }
     if (!probe.reached) {
       return networkFailure(DiagnosisStep.tls, DiagnosisVerdict.tlsBlocked);
     }
+
+    // DNS fallback succeeded with our server's certificate!
+    if (dnsNote != null && (probe.ownCertificate == true || probe.reached)) {
+      onStep(DiagnosisStep.tls, DiagnosisStepStatus.ok);
+      onStep(DiagnosisStep.access, DiagnosisStepStatus.ok);
+
+      return ConnectionDiagnosis(
+        verdict: dnsNote == DnsNote.silent ? DiagnosisVerdict.dnsSilent : DiagnosisVerdict.dnsLying,
+        dnsNote: dnsNote,
+        resolvedIp: host,
+        ownCertificate: probe.ownCertificate,
+      );
+    }
+
+    // Server moved cleanly to a new IP and proved its own certificate: update silently.
+    if (isMovedCandidate && probe.ownCertificate == true) {
+      final parsed = InternetAddress.tryParse(host);
+      if (parsed != null && !_isPrivateOrFakeIp(parsed)) {
+        try {
+          await _saveAddress?.call(server, host);
+        } on Object {
+          // Saving moved address is best-effort.
+        }
+      }
+    }
+
     onStep(DiagnosisStep.tls, DiagnosisStepStatus.ok);
     final auth = probe.auth;
 
@@ -408,10 +806,18 @@ class ConnectionDiagnostics {
     onStep(DiagnosisStep.access, DiagnosisStepStatus.running);
     if (auth == _AuthOutcome.accepted) {
       onStep(DiagnosisStep.access, DiagnosisStepStatus.ok);
+      if (server.serverData.vpnProtocol == VpnProtocol.quic) {
+        return ConnectionDiagnosis(
+          verdict: DiagnosisVerdict.udpBlocked,
+          ownCertificate: probe.ownCertificate,
+        );
+      }
 
       return ConnectionDiagnosis(
         verdict: DiagnosisVerdict.trafficBlocked,
         alternative: await _findWorkingServer(otherServers),
+        nineLivesAlternative: _findNineLivesAlternative(server, otherServers),
+        ownCertificate: probe.ownCertificate,
       );
     }
 
@@ -421,7 +827,60 @@ class ConnectionDiagnostics {
       diagnosis.verdict == DiagnosisVerdict.keysUpdated ? DiagnosisStepStatus.ok : DiagnosisStepStatus.failed,
     );
 
-    return diagnosis;
+    return ConnectionDiagnosis(
+      verdict: diagnosis.verdict,
+      updatedServer: diagnosis.updatedServer,
+      ownCertificate: probe.ownCertificate,
+    );
+  }
+
+  Future<String?> _safeLastAddress(Server server) async {
+    try {
+      return await _lastAddress?.call(server);
+    } on Object {
+      return null;
+    }
+  }
+
+  /// Checks other ports from the user's own keys that point to the same
+  /// server address/host, never inventing hardcoded ports.
+  Future<(Server, int)?> _findOpenPortOnSameServer(
+    Server current, {
+    required String host,
+    required String keyHost,
+    required int closedPort,
+    required List<Server> otherServers,
+  }) async {
+    final seenPorts = <int>{closedPort};
+    for (final other in otherServers) {
+      if (other.id == current.id || other.serverData.isP2p) continue;
+      if (ConnectFailures.isFrozen(other.serverData.ipAddress)) continue;
+      final (otherHost, otherPort) = ServerLatencyTester.parseAddress(other.serverData.ipAddress);
+      if (seenPorts.contains(otherPort)) continue;
+      final sameHost = otherHost.toLowerCase() == host.toLowerCase() || otherHost.toLowerCase() == keyHost.toLowerCase();
+      if (!sameHost) continue;
+      seenPorts.add(otherPort);
+      if (await _tcp(host, otherPort) == _ProbeOutcome.ok) {
+        return (other, otherPort);
+      }
+    }
+
+    return null;
+  }
+
+  /// The IPs where servers given by name worked last time: without them a
+  /// freeze of the IP does not reach the key with the name.
+  Future<void> _learnAddresses(List<Server> servers) async {
+    for (final server in servers) {
+      final name = serverNameOf(parseHostPort(server.serverData.ipAddress).$1);
+      if (name == null) continue;
+      try {
+        final ip = await _lastAddress?.call(server);
+        if (ip != null) ConnectFailures.learn(name, [ip]);
+      } on Object {
+        // Without the saved address the name stands for itself.
+      }
+    }
   }
 
   Future<ConnectionDiagnosis> _checkSubscription(Server server, {required bool authRejected}) async {
@@ -491,11 +950,73 @@ class ConnectionDiagnostics {
     }
   }
 
-  /// First of [candidates] that accepts a TCP connection right now (probed
+  /// Diagnosis for a Home (P2P) server: zero TCP/TLS probes, only system
+  /// network state and engine failure/diagnostic codes.
+  Future<ConnectionDiagnosis> _runP2p(
+    Server server, {
+    required void Function(DiagnosisStep step, DiagnosisStepStatus status) onStep,
+  }) async {
+    void skipFrom(DiagnosisStep step) {
+      for (final later in DiagnosisStep.values.where((s) => s.index > step.index)) {
+        onStep(later, DiagnosisStepStatus.skipped);
+      }
+    }
+
+    onStep(DiagnosisStep.internet, DiagnosisStepStatus.running);
+    final network = await NetworkStates.current();
+    switch (network) {
+      case NetworkState.none || NetworkState.captivePortal:
+        onStep(DiagnosisStep.internet, DiagnosisStepStatus.failed);
+        skipFrom(DiagnosisStep.internet);
+
+        return ConnectionDiagnosis(
+          verdict: network == NetworkState.captivePortal ? DiagnosisVerdict.captivePortal : DiagnosisVerdict.noInternet,
+        );
+      case NetworkState.validated:
+        onStep(DiagnosisStep.internet, DiagnosisStepStatus.ok);
+      case NetworkState.unvalidated || NetworkState.unknown:
+        onStep(DiagnosisStep.internet, DiagnosisStepStatus.skipped);
+    }
+
+    final engine = NetDiagnostics.recent(server.id, within: NetDiagnostics.freshWindow);
+    if (engine != null && isCutVerdict(engine)) {
+      skipFrom(DiagnosisStep.internet);
+
+      return ConnectionDiagnosis(verdict: DiagnosisVerdict.networkCuts, engine: engine);
+    }
+
+    final failure = ConnectFailures.recent(server.id, within: engineFailureWindow);
+    if (failure != null) {
+      final verdict = switch (failure) {
+        ConnectFailure.p2pOffline => DiagnosisVerdict.p2pOffline,
+        ConnectFailure.p2pNoService => DiagnosisVerdict.p2pNoService,
+        ConnectFailure.p2pNoPath => DiagnosisVerdict.p2pNoPath,
+        ConnectFailure.p2pNoAnswer => DiagnosisVerdict.p2pNoAnswer,
+        ConnectFailure.helloReset => DiagnosisVerdict.tlsBlocked,
+        ConnectFailure.helloNoAnswer => DiagnosisVerdict.addressFrozen,
+        _ => DiagnosisVerdict.inconclusive,
+      };
+      onStep(DiagnosisStep.dns, DiagnosisStepStatus.skipped);
+      onStep(DiagnosisStep.server, DiagnosisStepStatus.failed);
+      skipFrom(DiagnosisStep.server);
+
+      return ConnectionDiagnosis(verdict: verdict, engineFailure: failure);
+    }
+
+    skipFrom(DiagnosisStep.internet);
+
+    return const ConnectionDiagnosis(verdict: DiagnosisVerdict.inconclusive);
+  }
+
+  /// First of [servers] that accepts a TCP connection right now (probed
   /// in parallel, one connect each), in their original order. No TLS: a
   /// handshake carries the name, and these servers are not the ones the
-  /// person is connecting to.
-  Future<Server?> _findWorkingServer(List<Server> candidates) async {
+  /// person is connecting to. A frozen address or Home (P2P) server is never
+  /// touched.
+  Future<Server?> _findWorkingServer(List<Server> servers) async {
+    final candidates = servers
+        .where((server) => !server.serverData.isP2p && !ConnectFailures.isFrozen(server.serverData.ipAddress))
+        .toList();
     final results = await Future.wait(
       candidates.map((candidate) async {
         final (host, port) = ServerLatencyTester.parseAddress(candidate.serverData.ipAddress);
@@ -595,23 +1116,29 @@ class ConnectionDiagnostics {
     }
   }
 
+  /// Whether [certificate] names [domain], by its text: the handshake checked
+  /// another name (the key's own SNI), so its verdict is not about [domain].
+  static bool _names(X509Certificate certificate, String domain) {
+    final text = latin1.decode(certificate.der).toLowerCase();
+    final dot = domain.indexOf('.');
+
+    return text.contains(domain.toLowerCase()) || dot > 0 && text.contains('*${domain.substring(dot).toLowerCase()}');
+  }
+
   /// TLS to the server and, on the same connection, whether it accepts our
-  /// credentials - one handshake to its SNI where there used to be two
+  /// credentials: one handshake to its address, whatever comes out of it
   /// (see [_probeCooldown] for why that matters).
   ///
-  /// The credential check is an HTTP/1.1 CONNECT with Basic proxy auth, the
-  /// same way the VPN client authenticates; any status outside
-  /// [_authRejectedCodes] means the auth itself passed. Credentials only
-  /// ever go to a *verified* peer (see [ServerTls] - the same trust the VPN
-  /// engine uses), so a TLS-intercepting middlebox, e.g. one holding the
+  /// The credential check is a CONNECT with Basic proxy auth over the protocol
+  /// the server chose, the same way the VPN client authenticates; any status
+  /// outside [_authRejectedCodes] means the auth itself passed. Credentials
+  /// only ever go to a *verified* peer (see [ServerTls] - the same trust the
+  /// VPN engine uses), so a TLS-intercepting middlebox, e.g. one holding the
   /// Russian Ministry root, can't harvest them.
   ///
-  /// "Reached" = the server answered the handshake (a TLS alert or a
-  /// certificate we don't trust count too). A silent timeout - DPI dropping
-  /// or freezing the flow - is final. Only a connection closed mid-handshake
-  /// is ambiguous (the server also drops an ALPN it doesn't serve, and we
-  /// offered just http/1.1 here), so only then one more unverified
-  /// handshake offering both tunnel ALPNs decides.
+  /// "Reached" = the server answered the handshake (a TLS alert counts too).
+  /// A silent timeout or a connection closed mid-handshake is a filter: both
+  /// tunnel protocols were offered, so the server had no reason to drop it.
   Future<_ServerProbe> _probeServer(Server server, String host, int port, {required String sni}) async {
     final context = await ServerTls.contextFor(server, trustUserCas: _trustUserCas);
     if (context == null) {
@@ -620,7 +1147,7 @@ class ConnectionDiagnostics {
 
     Socket? socket;
     SecureSocket? secure;
-    var clockWrong = false;
+    X509Certificate? refused;
     try {
       socket = await PhysicalNet.connect(host, port, timeout: _tcpTimeout);
       secure = await SecureSocket.secure(
@@ -629,24 +1156,25 @@ class ConnectionDiagnostics {
         context: context,
         // Called only when verification failed; the answer stays "no".
         onBadCertificate: (certificate) {
-          clockWrong = _clockWrongFor(certificate);
+          refused = certificate;
 
           return false;
         },
-        supportedProtocols: const ['http/1.1'],
+        supportedProtocols: _tunnelAlpn,
       ).timeout(_tlsTimeout);
     } on HandshakeException catch (e) {
       socket?.destroy();
-      final message = '${e.message} ${e.osError?.message ?? ''}'.toUpperCase();
-      if (clockWrong || message.contains('ALERT') || message.contains('CERTIFICATE')) {
-        return _ServerProbe(reached: true, clockWrong: clockWrong);
+      final certificate = refused;
+      if (certificate != null) {
+        final clockWrong = _clockWrongFor(certificate);
+        final domain = server.serverData.domain;
+        final unclear = clockWrong || sni != domain && _names(certificate, domain);
+
+        return _ServerProbe(reached: true, clockWrong: clockWrong, ownCertificate: unclear ? null : false);
       }
+      final message = '${e.message} ${e.osError?.message ?? ''}'.toUpperCase();
 
-      return _tls(host, port, sni: sni);
-    } on TimeoutException {
-      socket?.destroy();
-
-      return const _ServerProbe(reached: false);
+      return _ServerProbe(reached: message.contains('ALERT') || message.contains('CERTIFICATE'));
     } catch (_) {
       socket?.destroy();
 
@@ -655,29 +1183,41 @@ class ConnectionDiagnostics {
 
     try {
       final credentials = base64.encode(utf8.encode('${server.serverData.username}:${server.serverData.password}'));
-      secure.write(
-        'CONNECT $_authProbeTarget HTTP/1.1\r\n'
-        'Host: $_authProbeTarget\r\n'
-        'Proxy-Authorization: Basic $credentials\r\n'
-        '\r\n',
-      );
-      await secure.flush();
-
-      final statusLine = await utf8.decoder.bind(secure).transform(const LineSplitter()).first.timeout(_tlsTimeout);
-      final status = int.tryParse(statusLine.split(' ').elementAtOrNull(1) ?? '');
-      if (status == null) {
-        return const _ServerProbe(reached: true);
-      }
+      final status = await _connectStatus(secure, credentials).timeout(_tlsTimeout);
 
       return _ServerProbe(
         reached: true,
-        auth: _authRejectedCodes.contains(status) ? _AuthOutcome.rejected : _AuthOutcome.accepted,
+        auth: switch (status) {
+          null => _AuthOutcome.unknown,
+          final code when _authRejectedCodes.contains(code) => _AuthOutcome.rejected,
+          _ => _AuthOutcome.accepted,
+        },
+        ownCertificate: true,
       );
     } catch (_) {
-      return const _ServerProbe(reached: true);
+      return const _ServerProbe(reached: true, ownCertificate: true);
     } finally {
       secure.destroy();
       socket.destroy();
     }
+  }
+
+  Future<int?> _connectStatus(SecureSocket secure, String credentials) async {
+    if (secure.selectedProtocol == 'h2') {
+      secure.add(H2ConnectProbe.request(target: _authProbeTarget, credentials: credentials));
+      await secure.flush();
+
+      return H2ConnectProbe.statusFrom(secure);
+    }
+    secure.write(
+      'CONNECT $_authProbeTarget HTTP/1.1\r\n'
+      'Host: $_authProbeTarget\r\n'
+      'Proxy-Authorization: Basic $credentials\r\n'
+      '\r\n',
+    );
+    await secure.flush();
+    final statusLine = await utf8.decoder.bind(secure).transform(const LineSplitter()).first;
+
+    return int.tryParse(statusLine.split(' ').elementAtOrNull(1) ?? '');
   }
 }

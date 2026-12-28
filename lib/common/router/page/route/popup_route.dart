@@ -1,5 +1,4 @@
 import 'package:flutter/material.dart';
-import 'package:trusttunnel/common/extensions/context_extensions.dart';
 import 'package:trusttunnel/common/router/page/custom_page.dart';
 import 'package:trusttunnel/common/utils/common_utils.dart';
 import 'package:trusttunnel/data/model/breakpoint.dart';
@@ -70,7 +69,7 @@ class PopUpRoute<T> extends CustomPageRoute<T> {
 
   ThemeData? get _theme {
     if (_context.mounted) {
-      _lastActualTheme = _context.theme;
+      _lastActualTheme = Theme.of(_context);
     }
 
     return _lastActualTheme;
@@ -126,7 +125,9 @@ class PopUpRoute<T> extends CustomPageRoute<T> {
   }
 
   void _initSub() {
-    _breakpointListenable = ValueNotifier(_context.breakpoint);
+    _breakpointListenable = ValueNotifier(
+      CommonUtils.getBreakpointByWidth(MediaQuery.of(_context).size.width),
+    );
     _performTransformationByBreakpoint(_breakpointListenable.value);
     _breakpointListenable.addListener(_breakPointListener);
   }

@@ -1,7 +1,7 @@
 import 'dart:typed_data';
 
-import 'package:trusttunnel/feature/settings/logs_manager/model/export_file_type.dart';
-import 'package:trusttunnel/feature/settings/logs_manager/model/export_logs_archive.dart';
+import 'package:trusttunnel/data/model/export_file_type.dart';
+import 'package:trusttunnel/data/model/export_logs_archive.dart';
 
 abstract class LogsLocalSource {
   Future<ExportLogsArchive> createArchive();

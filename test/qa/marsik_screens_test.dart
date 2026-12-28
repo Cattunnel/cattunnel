@@ -43,11 +43,13 @@ Server _server(String name) => Server(
 
 Map<DiagnosisStep, DiagnosisStepStatus> _steps({
   DiagnosisStepStatus internet = DiagnosisStepStatus.ok,
+  DiagnosisStepStatus dns = DiagnosisStepStatus.ok,
   DiagnosisStepStatus server = DiagnosisStepStatus.ok,
   DiagnosisStepStatus tls = DiagnosisStepStatus.ok,
   DiagnosisStepStatus access = DiagnosisStepStatus.ok,
 }) => {
   DiagnosisStep.internet: internet,
+  DiagnosisStep.dns: dns,
   DiagnosisStep.server: server,
   DiagnosisStep.tls: tls,
   DiagnosisStep.access: access,
@@ -56,30 +58,52 @@ Map<DiagnosisStep, DiagnosisStepStatus> _steps({
 Map<DiagnosisStep, DiagnosisStepStatus> _verdictSteps(DiagnosisVerdict verdict) => switch (verdict) {
   DiagnosisVerdict.noInternet || DiagnosisVerdict.captivePortal => _steps(
     internet: DiagnosisStepStatus.failed,
+    dns: DiagnosisStepStatus.skipped,
+    server: DiagnosisStepStatus.skipped,
+    tls: DiagnosisStepStatus.skipped,
+    access: DiagnosisStepStatus.skipped,
+  ),
+  DiagnosisVerdict.dnsSilent || DiagnosisVerdict.dnsLying => _steps(
+    dns: DiagnosisStepStatus.failed,
+  ),
+  DiagnosisVerdict.dnsNoSavedAddress => _steps(
+    dns: DiagnosisStepStatus.failed,
     server: DiagnosisStepStatus.skipped,
     tls: DiagnosisStepStatus.skipped,
     access: DiagnosisStepStatus.skipped,
   ),
   DiagnosisVerdict.networkCuts || DiagnosisVerdict.bypassNeeded || DiagnosisVerdict.addressFrozen => _steps(
+    dns: DiagnosisStepStatus.skipped,
     server: DiagnosisStepStatus.skipped,
     tls: DiagnosisStepStatus.skipped,
     access: DiagnosisStepStatus.skipped,
   ),
-  DiagnosisVerdict.serverTimeout || DiagnosisVerdict.serverRefused => _steps(
+  DiagnosisVerdict.serverTimeout ||
+  DiagnosisVerdict.serverRefused ||
+  DiagnosisVerdict.portBlocked ||
+  DiagnosisVerdict.p2pOffline ||
+  DiagnosisVerdict.p2pNoService ||
+  DiagnosisVerdict.p2pNoPath ||
+  DiagnosisVerdict.p2pNoAnswer => _steps(
     server: DiagnosisStepStatus.failed,
     tls: DiagnosisStepStatus.skipped,
     access: DiagnosisStepStatus.skipped,
   ),
-  DiagnosisVerdict.tlsBlocked => _steps(
+  DiagnosisVerdict.udpBlocked => _steps(
+    tls: DiagnosisStepStatus.skipped,
+    access: DiagnosisStepStatus.skipped,
+  ),
+  DiagnosisVerdict.tlsBlocked || DiagnosisVerdict.foreignServer => _steps(
     tls: DiagnosisStepStatus.failed,
     access: DiagnosisStepStatus.skipped,
   ),
-  DiagnosisVerdict.keysUpdated => _steps(),
+  DiagnosisVerdict.keysUpdated || DiagnosisVerdict.sniBlocked => _steps(),
   DiagnosisVerdict.accessEnded || DiagnosisVerdict.keysRejected || DiagnosisVerdict.inconclusive => _steps(
     access: DiagnosisStepStatus.failed,
   ),
   DiagnosisVerdict.trafficBlocked => _steps(),
   DiagnosisVerdict.clockWrong => _steps(
+    dns: DiagnosisStepStatus.skipped,
     server: DiagnosisStepStatus.skipped,
     tls: DiagnosisStepStatus.skipped,
     access: DiagnosisStepStatus.skipped,

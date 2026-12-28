@@ -34,6 +34,7 @@ const _entries = <(List<String>, String)>[
   (['tldregistry (Chromium)'], 'chromium_tldregistry.txt'),
   (['tldregistry (Public Suffix List)'], 'publicsuffix_list.txt'),
   (['toml++'], 'tomlplusplus.txt'),
+  (['winnow (Rust)'], 'winnow.txt'),
   (['zlib'], 'zlib.txt'),
   // Android libraries
   (['ktoml'], 'ktoml.txt'),
@@ -50,6 +51,12 @@ const _entries = <(List<String>, String)>[
   (['Nunito (font)'], 'font_nunito.txt'),
   // Fonts of the City pop style
   (['Dela Gothic One (font)', 'M PLUS 1p (font)'], 'font_citypop.txt'),
+  // Fonts of the Compartment and Radio set styles
+  (['Oranienbaum (font)', 'Golos Text (font)', 'Sofia Sans Condensed (font)'], 'font_scenes.txt'),
+  // Background photo scenes (CC0 source + Google image generation layers)
+  (['Background photos (CC0 / Gemini API)'], 'backgrounds.txt'),
+  // Sound effects (Freesound CC0 1.0)
+  (['Sound effects (Freesound CC0)'], 'sounds.txt'),
 ];
 
 void registerThirdPartyLicenses() {

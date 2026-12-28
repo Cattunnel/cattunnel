@@ -1,8 +1,11 @@
 import 'package:flutter/foundation.dart';
 import 'package:trusttunnel/common/models/value_data.dart';
 import 'package:trusttunnel/data/model/certificate.dart';
+import 'package:trusttunnel/data/model/server_p2p_data.dart';
+import 'package:trusttunnel/data/model/server_transport_configs.dart';
 import 'package:trusttunnel/data/model/vpn_protocol.dart';
 import 'package:vpn_plugin/domain/desync_string.dart';
+import 'package:vpn_plugin/domain/xmux_settings.dart';
 import 'package:vpn_plugin/models/endpoint.dart';
 
 /// {@template server}
@@ -152,6 +155,26 @@ class ServerData {
   /// engine `xhttp_server_key`). Empty - the server sent no key.
   final String xhttpServerKey;
 
+  /// NineLives: uplink PAD frame parameters (tags 0x5A..0x5D, 0 frames = off).
+  final int xhttpPadFrames;
+  final int xhttpPadMinBytes;
+  final int xhttpPadMaxBytes;
+  final int xhttpPadBudget;
+
+  /// Effective user-selected upload frame + XMUX settings (tags 0x5E..0x71).
+  final TransportTuning transportTuning;
+
+  /// Server-key ceiling imported from `tt://` (manual values are clamped to this).
+  final TransportTuning transportLimits;
+
+  /// Values sent to the engine: always clamped to [transportLimits].
+  TransportTuning get effectiveTransportTuning => transportTuning.clampToCeiling(transportLimits);
+
+  /// Unified pad module fields (tags 0x72..0x74); defaults populated when tags are absent.
+  String get padMode => effectiveTransportTuning.padMode;
+  String get padScheme => effectiveTransportTuning.padScheme;
+  bool get xhttpTlsPad => effectiveTransportTuning.xhttpTlsPad;
+
   /// Ready SNI names without the main one (subscription tag 0x52, engine
   /// `sni_pool`), so the parallel TLS sessions of a pool present different
   /// names. Empty - the engine uses one name.
@@ -182,10 +205,52 @@ class ServerData {
   /// browsers and apps fall back to TCP inside the tunnel.
   final bool blockQuic;
 
-  /// The NineLives key the engine gets: only when XHTTP and the local
-  /// encryption switch are both on. Without it the engine sends no HELLO and
-  /// protects the tunnel with TLS alone.
-  String get engineXhttpServerKey => xhttpEnabled && xhttpEncryptionEnabled ? xhttpServerKey : '';
+  /// The NineLives key the engine gets whenever XHTTP is on (owner 13.12: a key
+  /// on the server means encryption is required, no key means TLS only).
+  /// [xhttpEncryptionEnabled] is kept in the database for old rows only: a 1.5.10
+  /// server with a key refuses a session without the key exchange.
+  String get engineXhttpServerKey => nineLivesConfig.effectiveServerKey;
+
+  H2PaddingConfig get h2PaddingConfig => H2PaddingConfig(
+    frames: h2PaddingFrames,
+    framesMin: h2PaddingFramesMin,
+    perStream: h2PaddingPerStream,
+    minBytes: h2PaddingMinBytes,
+    maxBytes: h2PaddingMaxBytes,
+    streamBytes: h2PaddingStreamBytes,
+    sessionBytes: h2PaddingSessionBytes,
+  );
+
+  KeepaliveConfig get keepaliveConfig => KeepaliveConfig(
+    intervalSecs: keepaliveIntervalSecs,
+    signal: keepaliveSignal,
+    sessionLifetimeSecs: sessionLifetimeSecs,
+  );
+
+  NineLivesConfig get nineLivesConfig => NineLivesConfig(
+    enabled: xhttpEnabled,
+    path: xhttpPath,
+    serverKey: xhttpServerKey,
+    encryptionEnabled: xhttpEncryptionEnabled,
+    padFrames: xhttpPadFrames,
+    padMinBytes: xhttpPadMinBytes,
+    padMaxBytes: xhttpPadMaxBytes,
+    padBudget: xhttpPadBudget,
+  );
+
+  RotationConfig get rotationConfig => RotationConfig(
+    addresses: rotationAddresses,
+    enabled: rotationEnabled,
+    minSecs: rotationMinSecs,
+    maxSecs: rotationMaxSecs,
+  );
+
+  CatTailConfig get catTailConfig => CatTailConfig(
+    enabled: cattailEnabled,
+    ports: cattailPorts,
+    key: cattailKey,
+    pattern: cattailPattern,
+  );
 
   /// The custom split the engine gets: empty unless [antiDpiCustom] with a
   /// valid string (an invalid one would make the engine reject the key).
@@ -210,6 +275,16 @@ class ServerData {
 
   final String? subscriptionId;
   final bool subscriptionOverride;
+
+  /// The subscription no longer lists this server, but it is selected, so the
+  /// row stays until another server is selected.
+  final bool missingFromSubscription;
+
+  /// Home server (P2P) settings; null for an ordinary server.
+  final ServerP2pData? p2p;
+
+  /// Whether this entry is a Home (P2P) server.
+  bool get isP2p => p2p != null;
 
   /// {@macro server}
   const ServerData({
@@ -240,6 +315,12 @@ class ServerData {
     this.xhttpEnabled = false,
     this.xhttpPath = '',
     this.xhttpServerKey = '',
+    this.xhttpPadFrames = 0,
+    this.xhttpPadMinBytes = Endpoint.xhttpPadMinBytesDefault,
+    this.xhttpPadMaxBytes = Endpoint.xhttpPadMaxBytesDefault,
+    this.xhttpPadBudget = Endpoint.xhttpPadBudgetDefault,
+    this.transportTuning = const TransportTuning(),
+    this.transportLimits = const TransportTuning(),
     this.sniPool = const [],
     this.rotationAddresses = const [],
     this.rotationEnabled = false,
@@ -259,6 +340,8 @@ class ServerData {
     this.subscriptionName,
     this.subscriptionId,
     this.subscriptionOverride = false,
+    this.missingFromSubscription = false,
+    this.p2p,
   });
 
   const ServerData.empty({
@@ -289,6 +372,12 @@ class ServerData {
     this.xhttpEnabled = false,
     this.xhttpPath = '',
     this.xhttpServerKey = '',
+    this.xhttpPadFrames = 0,
+    this.xhttpPadMinBytes = Endpoint.xhttpPadMinBytesDefault,
+    this.xhttpPadMaxBytes = Endpoint.xhttpPadMaxBytesDefault,
+    this.xhttpPadBudget = Endpoint.xhttpPadBudgetDefault,
+    this.transportTuning = const TransportTuning(),
+    this.transportLimits = const TransportTuning(),
     this.sniPool = const [],
     this.rotationAddresses = const [],
     this.rotationEnabled = false,
@@ -308,6 +397,8 @@ class ServerData {
     this.subscriptionName,
     this.subscriptionId,
     this.subscriptionOverride = false,
+    this.missingFromSubscription = false,
+    this.p2p,
   });
 
   @override
@@ -341,6 +432,12 @@ class ServerData {
     xhttpEnabled,
     xhttpPath,
     xhttpServerKey,
+    xhttpPadFrames,
+    xhttpPadMinBytes,
+    xhttpPadMaxBytes,
+    xhttpPadBudget,
+    transportTuning,
+    transportLimits,
     sniPool,
     Object.hashAll(rotationAddresses),
     rotationEnabled,
@@ -358,6 +455,8 @@ class ServerData {
     subscriptionName,
     subscriptionId,
     subscriptionOverride,
+    missingFromSubscription,
+    p2p,
   ]);
 
   @override
@@ -391,6 +490,12 @@ class ServerData {
       'xhttpEnabled: $xhttpEnabled,'
       'xhttpPath: $xhttpPath,'
       'xhttpServerKey: ${xhttpServerKey.isEmpty ? '' : '***'},'
+      'xhttpPadFrames: $xhttpPadFrames,'
+      'xhttpPadMinBytes: $xhttpPadMinBytes,'
+      'xhttpPadMaxBytes: $xhttpPadMaxBytes,'
+      'xhttpPadBudget: $xhttpPadBudget,'
+      'transportTuning: $transportTuning,'
+      'transportLimits: $transportLimits,'
       'sniPool: $sniPool,'
       'rotationAddresses: $rotationAddresses,'
       'rotationEnabled: $rotationEnabled,'
@@ -406,6 +511,7 @@ class ServerData {
       'tlsPrefix: $tlsPrefix,'
       'certificate: $certificate,'
       'subscriptionName: $subscriptionName,'
+      'p2p: $p2p,'
       ')';
 
   @override
@@ -441,6 +547,12 @@ class ServerData {
         other.xhttpEnabled == xhttpEnabled &&
         other.xhttpPath == xhttpPath &&
         other.xhttpServerKey == xhttpServerKey &&
+        other.xhttpPadFrames == xhttpPadFrames &&
+        other.xhttpPadMinBytes == xhttpPadMinBytes &&
+        other.xhttpPadMaxBytes == xhttpPadMaxBytes &&
+        other.xhttpPadBudget == xhttpPadBudget &&
+        other.transportTuning == transportTuning &&
+        other.transportLimits == transportLimits &&
         listEquals(other.sniPool, sniPool) &&
         listEquals(other.rotationAddresses, rotationAddresses) &&
         other.rotationEnabled == rotationEnabled &&
@@ -458,7 +570,9 @@ class ServerData {
         other.customSni == customSni &&
         other.subscriptionName == subscriptionName &&
         other.subscriptionId == subscriptionId &&
-        other.subscriptionOverride == subscriptionOverride;
+        other.subscriptionOverride == subscriptionOverride &&
+        other.missingFromSubscription == missingFromSubscription &&
+        other.p2p == p2p;
   }
 
   /// Creates a copy of this server with the given fields replaced.
@@ -494,6 +608,12 @@ class ServerData {
     bool? xhttpEnabled,
     String? xhttpPath,
     String? xhttpServerKey,
+    int? xhttpPadFrames,
+    int? xhttpPadMinBytes,
+    int? xhttpPadMaxBytes,
+    int? xhttpPadBudget,
+    TransportTuning? transportTuning,
+    TransportTuning? transportLimits,
     List<String>? sniPool,
     List<String>? rotationAddresses,
     bool? rotationEnabled,
@@ -509,6 +629,7 @@ class ServerData {
     ValueData<Certificate>? certificate,
     ValueData<String>? tlsPrefix,
     ValueData<String>? customSni,
+    ValueData<ServerP2pData>? p2p,
   }) => ServerData(
     name: name ?? this.name,
     ipAddress: ipAddress ?? this.ipAddress,
@@ -538,6 +659,12 @@ class ServerData {
     xhttpEnabled: xhttpEnabled ?? this.xhttpEnabled,
     xhttpPath: xhttpPath ?? this.xhttpPath,
     xhttpServerKey: xhttpServerKey ?? this.xhttpServerKey,
+    xhttpPadFrames: xhttpPadFrames ?? this.xhttpPadFrames,
+    xhttpPadMinBytes: xhttpPadMinBytes ?? this.xhttpPadMinBytes,
+    xhttpPadMaxBytes: xhttpPadMaxBytes ?? this.xhttpPadMaxBytes,
+    xhttpPadBudget: xhttpPadBudget ?? this.xhttpPadBudget,
+    transportTuning: transportTuning ?? this.transportTuning,
+    transportLimits: transportLimits ?? this.transportLimits,
     sniPool: sniPool ?? this.sniPool,
     rotationAddresses: rotationAddresses ?? this.rotationAddresses,
     rotationEnabled: rotationEnabled ?? this.rotationEnabled,
@@ -556,5 +683,7 @@ class ServerData {
     subscriptionName: subscriptionName,
     subscriptionId: subscriptionId,
     subscriptionOverride: subscriptionOverride ?? this.subscriptionOverride,
+    missingFromSubscription: missingFromSubscription,
+    p2p: p2p != null ? p2p.value : this.p2p,
   );
 }

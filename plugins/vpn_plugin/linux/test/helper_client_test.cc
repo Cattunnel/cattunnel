@@ -363,6 +363,217 @@ TEST(HelperClient, ProbeAndRelayOnTheRealHelper) {
     kill(pid, SIGTERM);
     waitpid(pid, nullptr, 0);
 }
+
+// Two clients of a chain in the real helper: the order, the death of each of them, what the log keeps.
+TEST(HelperClient, ChainOnTheRealHelper) {
+    char tmpl[] = "/tmp/cattunnel_ch_XXXXXX";
+    std::string dir = mkdtemp(tmpl);
+    std::string socket_path = dir + "/helper.sock";
+    std::string cli = dir + "/fake_cli.sh";
+    {
+        FILE* f = fopen(cli.c_str(), "w");
+        ASSERT_NE(f, nullptr);
+        // $2 is the config: the name tells the client, a copy stays for the test.
+        fprintf(f,
+                "#!/bin/sh\n"
+                "name=$(basename $2 .toml)\n"
+                "cp $2 %s/$name.copy\n"
+                "echo $$ > %s/$name.pid\n"
+                "say() { echo \"28.09.2026 01:00:00.000000 INFO [1] VPNCORE raise_state: [0] VPN_SS_$1\"; }\n"
+                "trap 'say DISCONNECTED; exit 0' INT\n"
+                "say CONNECTING\n"
+                "[ $name = first-hop ] && echo 'x ENDPOINT_ADDRESS 192.0.2.77:443'\n"
+                "say CONNECTED\n"
+                "while :; do sleep 0.05; done\n",
+                dir.c_str(), dir.c_str());
+        fclose(f);
+        chmod(cli.c_str(), 0755);
+    }
+    pid_t pid = fork();
+    if (pid == 0) {
+        std::string uid = std::to_string(getuid());
+        execl(CATTUNNEL_HELPER_BIN, "cattunnel-helper", "--socket", socket_path.c_str(), "--uid", uid.c_str(),
+              "--cli", cli.c_str(), "--state-dir", (dir + "/state").c_str(), "--log", (dir + "/log").c_str(),
+              "--no-system-dns", nullptr);
+        _exit(127);
+    }
+    for (int i = 0; i < 100 && access(socket_path.c_str(), F_OK) != 0; ++i) std::this_thread::sleep_for(10ms);
+
+    std::mutex mutex;
+    std::vector<std::string> events;
+    std::vector<std::string> addresses;
+    HelperClient client(
+            socket_path,
+            [&](const Json& event) {
+                std::string text = event["event"];
+                for (const char* key : {"hop", "state", "address"}) {
+                    if (!event.contains(key)) continue;
+                    text += event[key].is_string() ? " " + event[key].get<std::string>() : " " + event[key].dump();
+                }
+                std::lock_guard<std::mutex> lock(mutex);
+                // It may come before the states that were read with it.
+                if (event["event"] == "address") addresses.push_back(text);
+                else events.push_back(text);
+            },
+            []() {});
+    ASSERT_FALSE(client.Connect().has_value());
+
+    auto take_until = [&](const std::string& last) {
+        for (int i = 0; i < 400; ++i) {
+            {
+                std::lock_guard<std::mutex> lock(mutex);
+                if (!events.empty() && events.back() == last) return std::exchange(events, {});
+            }
+            std::this_thread::sleep_for(10ms);
+        }
+        std::lock_guard<std::mutex> lock(mutex);
+        return std::exchange(events, {});
+    };
+    auto read = [&](const std::string& name) {
+        std::string text;
+        if (FILE* f = fopen((dir + "/" + name).c_str(), "r")) {
+            char buf[4096];
+            text.assign(buf, fread(buf, 1, sizeof(buf), f));
+            fclose(f);
+        }
+        return text;
+    };
+    using Events = std::vector<std::string>;
+
+    const std::string base = "killswitch_enabled = true\n" + std::string(kConfig);
+    const std::string first = base.substr(0, base.find("[listener.tun]"));
+    std::string error;
+    auto reply = client.Request({{"cmd", "start_chain"}, {"first_config", base}, {"config", base}}, 5s, &error);
+    ASSERT_TRUE(reply.has_value()) << error;
+    EXPECT_FALSE(reply->value("ok", true)) << "a first client with a TUN";
+
+    reply = client.Request({{"cmd", "start_chain"},
+                            {"first_config", first},
+                            {"config", base},
+                            {"first_hop_addresses", {"192.0.2.78"}}},
+                           5s, &error);
+    ASSERT_TRUE(reply.has_value()) << error;
+    ASSERT_TRUE(reply->value("ok", false)) << reply->dump();
+    EXPECT_EQ(take_until("state connected"),
+              (Events{"hop 1 connecting", "state connecting", "hop 1 connected", "hop 2 connecting",
+                      "state connecting", "hop 2 connected", "state connected"}));
+    EXPECT_EQ(addresses, Events{"address 192.0.2.77:443"});
+    const std::string first_copy = read("first-hop.copy");
+    const std::string last_copy = read("client.copy");
+    EXPECT_NE(last_copy.find("first_hop_addresses = [\"192.0.2.1\", \"192.0.2.78\", \"192.0.2.77\"]"),
+              std::string::npos) << last_copy;
+
+    const std::string last_pid = read("client.pid");
+    kill(static_cast<pid_t>(atoi(read("first-hop.pid").c_str())), SIGKILL);
+    EXPECT_EQ(take_until("hop 1 connected"),
+              (Events{"hop 1 recovering", "hop 1 connecting", "hop 1 connected"}));
+    EXPECT_EQ(read("client.pid"), last_pid);
+
+    kill(static_cast<pid_t>(atoi(last_pid.c_str())), SIGKILL);
+    EXPECT_EQ(take_until("state connected"),
+              (Events{"hop 2 recovering", "state recovering", "hop 2 connecting", "state connecting",
+                      "hop 2 connected", "state connected"}));
+
+    reply = client.Request({{"cmd", "logs"}, {"max", 500}}, 2s, &error);
+    ASSERT_TRUE(reply.has_value()) << error;
+    const std::string logs = (*reply)["records"].dump();
+    const size_t password = first_copy.find("password", first_copy.find("[listener.socks]")) + 12;
+    EXPECT_EQ(logs.find(first_copy.substr(password, 48)), std::string::npos);
+    EXPECT_EQ(logs.find("192.0.2.77"), std::string::npos);
+
+    reply = client.Request({{"cmd", "stop"}}, 10s, &error);
+    ASSERT_TRUE(reply.has_value()) << error;
+    const Events stopped = take_until("state disconnected");
+    ASSERT_GE(stopped.size(), 3u);
+    EXPECT_EQ(stopped[0], "hop 2 disconnected");
+    EXPECT_EQ(stopped[1], "hop 1 disconnected");
+
+    client.Disconnect();
+    waitpid(pid, nullptr, 0);
+    EXPECT_EQ(std::system(("rm -rf " + dir).c_str()), 0);
+}
+
+TEST(HelperClient, AppProxyCommandReturnsLiveProxyAndClearsOnStop) {
+    char tmpl[] = "/tmp/cattunnel_ap_XXXXXX";
+    std::string dir = mkdtemp(tmpl);
+    std::string socket_path = dir + "/helper.sock";
+    std::string fake_cli = dir + "/fake_cli.sh";
+    {
+        FILE* f = fopen(fake_cli.c_str(), "w");
+        ASSERT_NE(f, nullptr);
+        fprintf(f,
+                "#!/bin/sh\n"
+                "trap 'echo \"APP_PROXY off\"; echo \"28.09.2026 01:00:02.000000 INFO [1] VPNCORE raise_state: [0] VPN_SS_DISCONNECTED\"; exit 0' INT\n"
+                "echo \"28.09.2026 01:00:00.000000 INFO [1] VPNCORE raise_state: [0] VPN_SS_CONNECTING\"\n"
+                "echo \"28.09.2026 01:00:01.000000 INFO [1] VPNCORE raise_state: [0] VPN_SS_CONNECTED\"\n"
+                "echo \"APP_PROXY host=127.0.0.1 port=45678 user=cattunnel-app pass=secretpw99\"\n"
+                "while :; do sleep 0.1; done\n");
+        fclose(f);
+        chmod(fake_cli.c_str(), 0755);
+    }
+
+    pid_t pid = fork();
+    if (pid == 0) {
+        std::string uid = std::to_string(getuid());
+        execl(CATTUNNEL_HELPER_BIN, "cattunnel-helper", "--socket", socket_path.c_str(), "--uid", uid.c_str(),
+              "--cli", fake_cli.c_str(), "--state-dir", (dir + "/state").c_str(), "--log", (dir + "/log").c_str(),
+              "--no-system-dns", "--physical-iface", "lo", nullptr);
+        _exit(127);
+    }
+    for (int i = 0; i < 100 && access(socket_path.c_str(), F_OK) != 0; ++i) std::this_thread::sleep_for(10ms);
+
+    std::atomic<bool> connected{false};
+    HelperClient client(
+            socket_path,
+            [&](const Json& event) {
+                if (event.value("event", "") == "state" && event.value("state", "") == "connected") {
+                    connected = true;
+                }
+            },
+            []() {});
+    ASSERT_FALSE(client.Connect().has_value());
+
+    const std::string cfg =
+            "loglevel = \"info\"\nvpn_mode = \"general\"\napp_proxy_enabled = true\n"
+            "[endpoint]\nhostname = \"vpn.example.com\"\naddresses = [\"192.0.2.1:443\"]\n"
+            "username = \"u\"\npassword = \"p\"\nupstream_protocol = \"http2\"\n"
+            "[listener.tun]\nmtu_size = 1280\n";
+    std::string error;
+    auto start_reply = client.Request({{"cmd", "start"}, {"config", cfg}, {"log_level", "info"}}, 3s, &error);
+    ASSERT_TRUE(start_reply.has_value()) << error;
+    ASSERT_TRUE(start_reply->value("ok", false)) << start_reply->dump();
+
+    for (int i = 0; i < 100 && !connected.load(); ++i) std::this_thread::sleep_for(20ms);
+    ASSERT_TRUE(connected.load());
+
+    std::optional<Json> proxy_reply;
+    for (int i = 0; i < 50; ++i) {
+        proxy_reply = client.Request({{"cmd", "app_proxy"}}, 2s, &error);
+        if (proxy_reply && proxy_reply->value("active", false)) break;
+        std::this_thread::sleep_for(20ms);
+    }
+    ASSERT_TRUE(proxy_reply.has_value()) << error;
+    EXPECT_TRUE(proxy_reply->value("active", false));
+    EXPECT_EQ(proxy_reply->value("host", ""), "127.0.0.1");
+    EXPECT_EQ(proxy_reply->value("port", 0), 45678);
+    EXPECT_EQ(proxy_reply->value("username", ""), "cattunnel-app");
+    EXPECT_EQ(proxy_reply->value("password", ""), "secretpw99");
+
+    // Logs must not leak secretpw99.
+    auto logs_reply = client.Request({{"cmd", "logs"}, {"max", 100}}, 2s, &error);
+    ASSERT_TRUE(logs_reply.has_value());
+    EXPECT_EQ(logs_reply->dump().find("secretpw99"), std::string::npos);
+
+    auto stop_reply = client.Request({{"cmd", "stop"}}, 3s, &error);
+    ASSERT_TRUE(stop_reply.has_value());
+    auto after_stop = client.Request({{"cmd", "app_proxy"}}, 2s, &error);
+    ASSERT_TRUE(after_stop.has_value());
+    EXPECT_FALSE(after_stop->value("active", true));
+
+    client.Disconnect();
+    kill(pid, SIGTERM);
+    waitpid(pid, nullptr, 0);
+}
 #endif
 
 }  // namespace

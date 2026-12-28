@@ -1,4 +1,5 @@
 import 'dart:convert';
+import 'dart:io';
 
 import 'package:cryptography/cryptography.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -99,5 +100,48 @@ void main() {
       isNull,
     );
     expect(SubscriptionShareLink.tryDecodeCode('tt://?abc'), isNull);
+  });
+
+  test('bot-issued .cattunnel fixture (DER SPKI 44-byte key) is accepted', () async {
+    final raw = await File('test/fixtures/bot_issued.cattunnel').readAsString();
+    final parsed = await DeviceIssueFile.tryParse(raw);
+
+    expect(parsed, isNotNull);
+    expect(parsed!.code, 'bot-test-code-123');
+    expect(parsed.base, ['https://www.example.org']);
+    expect(parsed.name, 'Тест');
+  });
+
+  test('bot-issued .cattunnel fixture with a corrupted byte is rejected', () async {
+    final raw = await File('test/fixtures/bot_issued.cattunnel').readAsString();
+    final original = jsonDecode(raw) as Map<String, dynamic>;
+
+    // Flip a byte in signature
+    final badSig = Map<String, dynamic>.from(original);
+    final sigBytes = base64.decode('${badSig['sig']}');
+    sigBytes[sigBytes.length - 1] ^= 0x01;
+    badSig['sig'] = base64.encode(sigBytes);
+    expect(await DeviceIssueFile.tryParse(jsonEncode(badSig)), isNull);
+
+    // Flip a byte in payload
+    final badPayload = Map<String, dynamic>.from(original);
+    final payloadBytes = base64.decode('${badPayload['payload']}');
+    payloadBytes[5] ^= 0x01;
+    badPayload['payload'] = base64.encode(payloadBytes);
+    expect(await DeviceIssueFile.tryParse(jsonEncode(badPayload)), isNull);
+
+    // Flip a byte in DER SPKI prefix
+    final badPrefix = Map<String, dynamic>.from(original);
+    final keyBytes = base64.decode('${badPrefix['key']}');
+    keyBytes[0] ^= 0x01;
+    badPrefix['key'] = base64.encode(keyBytes);
+    expect(await DeviceIssueFile.tryParse(jsonEncode(badPrefix)), isNull);
+
+    // Wrong key lengths (31, 33, 43, 45 bytes)
+    for (final len in [31, 33, 43, 45]) {
+      final badLen = Map<String, dynamic>.from(original);
+      badLen['key'] = base64.encode(List<int>.filled(len, 1));
+      expect(await DeviceIssueFile.tryParse(jsonEncode(badLen)), isNull);
+    }
   });
 }

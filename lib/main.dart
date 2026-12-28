@@ -27,6 +27,7 @@ import 'package:trusttunnel/feature/vpn/tile_connect.dart';
 import 'package:trusttunnel/feature/vpn/widgets/auto_failover_scope.dart';
 import 'package:trusttunnel/feature/vpn/widgets/vpn_scope.dart';
 import 'package:trusttunnel/feature/vpn/widgets/vpn_update_manager.dart';
+import 'package:vpn_plugin/domain/xmux_settings.dart';
 
 void _registerAppLicense() {
   LicenseRegistry.addLicense(() async* {
@@ -53,7 +54,7 @@ Future<void> _setAppVersion() async {
 @pragma('vm:entry-point')
 Future<void> tileConnect() => tileConnectMain();
 
-Future<void> main() async {
+Future<void> main([List<String> args = const []]) async {
   final logger = AppLogger(
     extensions: [
       GlobalErrorLoggerExtension(),
@@ -61,6 +62,8 @@ Future<void> main() async {
       DBLoggerExtension(),
     ],
   );
+
+  TransportLog.writer = (message) => logger.logWarning(message, additionalTags: ['transport']);
 
   void dispatchError(Object error, StackTrace? stackTrace) =>
       logger.extension<GlobalErrorLoggerExtension>()?.onUncaughtError(error, stackTrace);
@@ -94,13 +97,14 @@ Future<void> main() async {
                       : null,
                   vpnRepository: initializationHelper.repositoryFactory.vpnRepository,
                   initialState: initializationHelper.initialVpnState,
-                  child: const ServersScope(
+                  child: ServersScope(
                     child: ServerLatencyScope(
                       child: AutoConnectOnLaunchSettingsScope(
                         child: AutoFailoverScope(
                           child: VpnUpdateManager(
                             child: DeepLinkScope(
-                              child: App(),
+                              initialArgs: args,
+                              child: const App(),
                             ),
                           ),
                         ),

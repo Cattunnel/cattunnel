@@ -127,8 +127,16 @@ class SubscriptionDataSourceImpl implements SubscriptionDataSource {
       final existingByName = {for (final row in existingRows) row.name: row};
       final incomingNames = servers.map((s) => s.name).toSet();
 
+      // A server that left the subscription goes now, unless it is kept above
+      // the subscription, or it is selected: a connection may be using it, so it
+      // is marked and goes when another server is selected
+      // (ServerDataSourceImpl.setSelectedServerId).
       for (final row in existingRows) {
-        if (!incomingNames.contains(row.name) && !row.selected && !row.subscriptionOverride) {
+        if (incomingNames.contains(row.name) || row.subscriptionOverride) {
+          if (row.missingFromSubscription) await _writeMissing(row.id, false);
+        } else if (row.selected) {
+          if (!row.missingFromSubscription) await _writeMissing(row.id, true);
+        } else {
           await _deleteServerRow(row.id);
         }
       }
@@ -189,6 +197,12 @@ class SubscriptionDataSourceImpl implements SubscriptionDataSource {
         xhttpEnabled: Value(server.xhttpEnabled),
         xhttpPath: Value(server.xhttpPath),
         xhttpServerKey: Value(server.xhttpServerKey),
+        xhttpPadFrames: Value(server.xhttpPadFrames),
+        xhttpPadMinBytes: Value(server.xhttpPadMinBytes),
+        xhttpPadMaxBytes: Value(server.xhttpPadMaxBytes),
+        xhttpPadBudget: Value(server.xhttpPadBudget),
+        transportTuning: Value(server.transportTuning),
+        transportLimits: Value(server.transportLimits),
         sniPool: Value(server.sniPool),
         rotationAddresses: Value(server.rotationAddresses),
         rotationEnabled: Value(server.rotationEnabled),
@@ -256,6 +270,12 @@ class SubscriptionDataSourceImpl implements SubscriptionDataSource {
         xhttpPath: Value(server.xhttpPath),
         // The key comes from the subscription; the encryption switch is local.
         xhttpServerKey: Value(server.xhttpServerKey),
+        xhttpPadFrames: Value(server.xhttpPadFrames),
+        xhttpPadMinBytes: Value(server.xhttpPadMinBytes),
+        xhttpPadMaxBytes: Value(server.xhttpPadMaxBytes),
+        xhttpPadBudget: Value(server.xhttpPadBudget),
+        transportTuning: Value(server.transportTuning),
+        transportLimits: Value(server.transportLimits),
         sniPool: Value(server.sniPool),
         rotationAddresses: Value(server.rotationAddresses),
         rotationEnabled: Value(server.rotationEnabled),
@@ -294,9 +314,19 @@ class SubscriptionDataSourceImpl implements SubscriptionDataSource {
     }
   }
 
+  Future<void> _writeMissing(int rowId, bool missing) =>
+      (database.servers.update()..where((s) => s.id.equals(rowId)))
+          .write(db.ServersCompanion(missingFromSubscription: Value(missing)));
+
   Future<void> _deleteServerRow(int rowId) async {
+    // Keep chain_hops.server_name so chains can report which server vanished.
+    await (database.chainHops.update()..where((h) => h.serverId.equals(rowId))).write(
+      const db.ChainHopsCompanion(serverId: Value(null)),
+    );
+    await database.serverP2p.deleteWhere((p) => p.serverId.equals(rowId));
     await database.dnsServers.deleteWhere((d) => d.serverId.equals(rowId));
     await database.certificateTable.deleteWhere((c) => c.serverId.equals(rowId));
+    await database.serverAddress.deleteWhere((a) => a.serverId.equals(rowId));
     await database.servers.deleteWhere((s) => s.id.equals(rowId));
   }
 

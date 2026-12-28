@@ -4,7 +4,9 @@ import 'package:trusttunnel/common/error/model/presentation_field.dart';
 import 'package:trusttunnel/common/models/value_data.dart';
 import 'package:trusttunnel/data/model/routing_profile.dart';
 import 'package:trusttunnel/data/model/server_data.dart';
+import 'package:trusttunnel/data/model/server_p2p_data.dart';
 import 'package:trusttunnel/data/model/vpn_protocol.dart';
+import 'package:vpn_plugin/domain/xmux_settings.dart';
 
 typedef DataChangedCallback =
     void Function({
@@ -41,6 +43,11 @@ typedef DataChangedCallback =
       bool? xhttpEnabled,
       String? xhttpPath,
       bool? xhttpEncryptionEnabled,
+      int? xhttpPadFrames,
+      int? xhttpPadMinBytes,
+      int? xhttpPadMaxBytes,
+      int? xhttpPadBudget,
+      TransportTuning? transportTuning,
       bool? blockQuic,
       bool? ruExit,
       String? pathToPemFile,
@@ -49,10 +56,12 @@ typedef DataChangedCallback =
       List<String>? dnsServers,
       ValueData<String>? clientRandom,
       ValueData<String>? customSni,
+      ValueData<ServerP2pData?>? p2p,
     });
 
 abstract class ServerDetailsScopeController {
   abstract final ServerData data;
+  abstract final ServerData initialData;
   abstract final List<RoutingProfile> routingProfiles;
   abstract final List<PresentationField> fieldErrors;
 
@@ -66,11 +75,18 @@ abstract class ServerDetailsScopeController {
   /// existing manual one: that server's old address.
   abstract final String? replacedAddress;
 
+  /// Name of the matching manual server waiting for "Update or add as new".
+  abstract final String? pendingDuplicateServerName;
+
   abstract final bool hasChanges;
 
   abstract final PresentationException? error;
 
   abstract final void Function() fetchServer;
+
+  abstract final void Function() resolveDuplicateAsUpdate;
+
+  abstract final void Function() resolveDuplicateAsNew;
 
   abstract final DataChangedCallback changeData;
 
@@ -81,4 +97,6 @@ abstract class ServerDetailsScopeController {
   abstract final void Function() pickPemCertificate;
 
   abstract final void Function() clearPemCertificate;
+
+  abstract final void Function() restorePemCertificate;
 }

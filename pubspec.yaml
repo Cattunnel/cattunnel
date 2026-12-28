@@ -33,6 +33,7 @@ dependencies:
   flutter_native_splash: 2.4.7
   html: 0.15.6
   http: 1.2.2
+  image: 4.7.2
   intl: 0.20.2
   intl_utils: 2.8.13
   local_auth: 3.0.2
@@ -104,6 +105,16 @@ flutter:
     - assets/video/
     - assets/readme/
     - assets/licenses/
+    - assets/backgrounds/
+    - assets/backgrounds/nature/nature_01/
+    - assets/backgrounds/nature/nature_04/
+    - assets/backgrounds/japan/japan_01/
+    - assets/backgrounds/japan/japan_06/
+    - assets/backgrounds/japan/japan_10/
+    - assets/backgrounds/sky/sky_02/
+    - assets/scenes/train/
+    - assets/scenes/aero2/
+    - assets/scenes/radio/
     - LICENSE
     - ENGINE_VERSION
   fonts:
@@ -154,6 +165,21 @@ flutter:
           weight: 500
         - asset: assets/fonts/citypop/MPLUS1p-ExtraBold.ttf
           weight: 800
+    # «Приёмник» and «Купе» (SIL OFL 1.1), Latin and Cyrillic
+    - family: Oranienbaum
+      fonts:
+        - asset: assets/fonts/scenes/Oranienbaum-Regular.ttf
+          weight: 400
+    - family: SofiaSansCondensed
+      fonts:
+        - asset: assets/fonts/scenes/SofiaSansCondensed-Bold.ttf
+          weight: 700
+    - family: GolosText
+      fonts:
+        - asset: assets/fonts/scenes/GolosText-Medium.ttf
+          weight: 500
+        - asset: assets/fonts/scenes/GolosText-Bold.ttf
+          weight: 700
     - family: Roboto
       fonts:
         - asset: assets/fonts/roboto/Roboto-Thin.ttf

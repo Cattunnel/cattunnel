@@ -2,12 +2,19 @@
 /// developers usually name apps), Yandex and VK.
 const ruAppPrefixes = <String>['ru.', 'su.', 'com.yandex.', 'com.vk.'];
 
-/// Yandex Browser (com.yandex.browser and its beta/alpha/lite builds) always
-/// stays in the VPN, even though it is Russian and the `com.yandex.` prefix and
-/// the community lists would send it around the tunnel: for very many people
-/// it is THE browser, so bypassing it would take almost all their traffic out
-/// of the VPN. Yandex sites themselves still go direct by the domain rules.
-bool keptInVpn(String package) => package == 'com.yandex.browser' || package.startsWith('com.yandex.browser.');
+/// Packages that always stay in the VPN even if a prefix or a downloaded
+/// community list names them: Yandex Browser (often the user's main browser),
+/// AniLabX and Anixart (anime clients whose catalogs/CDNs are blocked in RU).
+const _keptInVpnPackages = <String>{
+  'com.yandex.browser',
+  'com.swiftsoft.anixartd',
+  'xyz.anilabx.app',
+};
+
+/// Whether [package] must stay in the VPN regardless of prefixes or community
+/// lists.
+bool keptInVpn(String package) =>
+    _keptInVpnPackages.contains(package) || package.startsWith('com.yandex.browser.');
 
 /// Candidates for "bypass the VPN" among [installed] packages: the prefixes
 /// above, the known list below and [downloaded] (the community lists, see
@@ -63,8 +70,6 @@ const ruAppPackages = <String>{
   'com.region',
   'com.mvizlab.lucy.android.ru',
   'com.zvooq.openplay', // Zvuk (Sber)
-  'com.swiftsoft.anixartd', // Anixart
-  'xyz.anilabx.app', // AniLabX
   'pro.tdnm.gurmanica', // Karavaevy
   'com.amdteka', // Amediateka
   'com.dscontrol', // Avtoshkola-Kontrol

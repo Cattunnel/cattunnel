@@ -6,10 +6,16 @@ import 'package:trusttunnel/common/assets/assets_images.dart';
 import 'package:trusttunnel/common/extensions/context_extensions.dart';
 import 'package:trusttunnel/common/localization/localization.dart';
 import 'package:trusttunnel/common/router/app_routes.dart';
+import 'package:trusttunnel/common/theme/appearance_preferences.dart';
+import 'package:trusttunnel/data/model/active_target.dart';
+import 'package:trusttunnel/data/model/chain.dart';
 import 'package:trusttunnel/data/model/server.dart';
 import 'package:trusttunnel/data/model/server_data.dart';
 import 'package:trusttunnel/data/model/vpn_state.dart';
 import 'package:trusttunnel/feature/companion/widgets/cat_petting_dialog.dart';
+import 'package:trusttunnel/feature/server/chains/domain/chain_status_text.dart';
+import 'package:trusttunnel/feature/server/chains/widgets/chain_editor_screen.dart';
+import 'package:trusttunnel/feature/server/home/domain/home_status_text.dart';
 import 'package:trusttunnel/feature/server/server_details/widgets/server_details_popup.dart';
 import 'package:trusttunnel/feature/server/servers/domain/server_connection_actions.dart';
 import 'package:trusttunnel/feature/server/servers/widget/add_server_flow.dart';
@@ -26,8 +32,12 @@ import 'package:trusttunnel/widgets/buttons/custom_floating_action_button.dart';
 import 'package:trusttunnel/widgets/citypop/city_home.dart';
 import 'package:trusttunnel/widgets/citypop/city_music.dart';
 import 'package:trusttunnel/widgets/common/scaffold_messenger_provider.dart';
+import 'package:trusttunnel/widgets/cozy/cozy_photo_backdrop.dart';
 import 'package:trusttunnel/widgets/custom_app_bar.dart';
 import 'package:trusttunnel/widgets/scaffold_wrapper.dart';
+import 'package:trusttunnel/widgets/scenes/plate_style.dart';
+import 'package:trusttunnel/widgets/scenes/scene_home.dart';
+import 'package:trusttunnel/widgets/train/train_sound.dart';
 import 'package:trusttunnel/widgets/y2k/y2k_widgets.dart';
 
 /// The Servers tab in the «Уютный» style (AppearancePreferences): a big
@@ -52,7 +62,17 @@ class CozyServersView extends StatefulWidget {
   /// The «City pop» look (AppStyle.cityPop): the live street scene and a cassette panel.
   final bool cityPop;
 
-  const CozyServersView({super.key, this.deepLinkData, this.y2k = false, this.aero = false, this.cityPop = false});
+  /// One of the picture looks (AppStyle.aero2, radio, train); the theme says which.
+  final bool plate;
+
+  const CozyServersView({
+    super.key,
+    this.deepLinkData,
+    this.y2k = false,
+    this.aero = false,
+    this.cityPop = false,
+    this.plate = false,
+  });
 
   /// The connect button on a phone grows with the screen: a fixed size
   /// looked small on a wide phone (about 480 dp) and right on a 360 dp one.
@@ -131,39 +151,91 @@ class _CozyServersViewState extends State<CozyServersView> with WidgetsBindingOb
 
   @override
   Widget build(BuildContext context) {
-    final servers = ServersScope.controllerOf(context, aspect: ServersScopeAspect.servers).servers;
-    final picked = ServersScope.controllerOf(context, aspect: ServersScopeAspect.selectedServer).selectedServer;
-    final vpnState = VpnScope.vpnControllerOf(context).state;
+    final serversScope = ServersScope.controllerOf(context, aspect: ServersScopeAspect.servers);
+    final selectedScope = ServersScope.controllerOf(context, aspect: ServersScopeAspect.selectedServer);
+    final servers = serversScope.servers;
+    final picked = selectedScope.selectedServer;
+    final selectedChain = selectedScope.selectedChain;
+    final chainTarget = selectedChain == null ? null : serversScope.resolveChain(selectedChain);
+    final vpnController = VpnScope.vpnControllerOf(context);
+    final vpnState = vpnController.state;
     final current = picked ?? (servers.isEmpty ? null : servers.first);
-    final state = picked != null && current?.id == picked.id ? vpnState : VpnState.disconnected;
+    final state = chainTarget != null
+        ? vpnState
+        : (picked != null && current?.id == picked.id ? vpnState : VpnState.disconnected);
 
     _trackSession(state);
 
-    if (widget.cityPop && current != null) {
-      return _buildCityPop(context, servers, current, state);
-    }
+    return ValueListenableBuilder(
+      valueListenable: vpnController.chainStatusListenable,
+      builder: (context, hopStatus, _) => ValueListenableBuilder(
+        valueListenable: vpnController.lastConnectFailureListenable,
+        builder: (context, lastFailure, _) {
+          final chainHome = chainTarget == null
+              ? null
+              : describeChainHome(context.ln, target: chainTarget, state: state, hopStatus: hopStatus);
+          final homeP2p = chainTarget == null && current != null && current.serverData.isP2p
+              ? describeHomeStatus(context.ln, state: state, lastFailure: lastFailure)
+              : null;
 
+          if (widget.cityPop && (current != null || chainTarget != null)) {
+            return _buildCityPop(context, servers, current, chainTarget, chainHome, homeP2p, state);
+          }
+          if (widget.plate && (current != null || chainTarget != null)) {
+            return _buildPlate(context, servers, current, chainTarget, chainHome, homeP2p, state);
+          }
+
+          return _buildStandardHome(context, servers, current, chainTarget, chainHome, homeP2p, state);
+        },
+      ),
+    );
+  }
+
+  Widget _buildStandardHome(
+    BuildContext context,
+    List<Server> servers,
+    Server? current,
+    ChainTarget? chainTarget,
+    ChainHomePresentation? chainHome,
+    HomeServerPresentation? homeP2p,
+    VpnState state,
+  ) {
     final y2k = widget.y2k;
     final aero = widget.aero;
+    final cozyBg = !y2k && !aero && AppearancePreferences.hasCozyBackground;
+    final hasTarget = current != null || chainTarget != null;
     final connectLabel = state == VpnState.connected ? context.ln.disconnect : context.ln.connect;
+    void onTapConnect() => _onTargetConnectTap(context, current, chainTarget, state);
     Widget connectButton({double? size}) => aero
         ? AeroConnectButton(
             state: state,
             label: connectLabel,
             size: size == null ? 208 : size * 0.9,
-            onTap: () => _onConnectTap(context, current!, state),
+            onTap: onTapConnect,
           )
         : y2k
         ? Y2kConnectButton(
             state: state,
             label: connectLabel,
             size: size == null ? 196 : size * 0.88,
-            onTap: () => _onConnectTap(context, current!, state),
+            onTap: onTapConnect,
           )
-        : _ConnectButton(state: state, size: size ?? 224, onTap: () => _onConnectTap(context, current!, state));
+        : _backed(
+            cozyBg,
+            circle: true,
+            _ConnectButton(state: state, size: size ?? 224, onTap: onTapConnect),
+          );
+
+    final cardTitle = chainHome?.serverTitle ?? current?.serverData.name ?? '';
+    final cardSubtitle = chainHome?.serverSubtitle ?? homeP2p?.serverSubtitle ?? current?.serverData.ipAddress ?? '';
+    final aeroDisplayServer = (chainHome != null || homeP2p != null) && current != null
+        ? current.copyWith(
+            serverData: current.serverData.copyWith(name: cardTitle, ipAddress: cardSubtitle),
+          )
+        : current;
 
     final scaffold = Scaffold(
-      backgroundColor: y2k || aero ? Colors.transparent : null,
+      backgroundColor: y2k || aero || cozyBg ? Colors.transparent : null,
       appBar: aero
           ? AppBar(
               backgroundColor: Colors.transparent,
@@ -181,7 +253,7 @@ class _CozyServersViewState extends State<CozyServersView> with WidgetsBindingOb
               title: const Y2kChromeTitle('CATTUNNEL'),
             )
           : const CustomAppBar(title: 'CatTunnel'),
-      body: current == null
+      body: !hasTarget
           ? const ServersEmptyPlaceholder()
           : !CozyServersView.useWideLayout(context)
           ? ListView(
@@ -195,7 +267,32 @@ class _CozyServersViewState extends State<CozyServersView> with WidgetsBindingOb
                   Center(
                     child: AeroGlass(
                       padding: const EdgeInsets.symmetric(horizontal: 22, vertical: 10),
-                      child: _StatusBlock(state: state, connectedSince: _connectedSince, server: current),
+                      child: _StatusBlock(
+                        state: state,
+                        connectedSince: _connectedSince,
+                        server: current,
+                        chainHome: chainHome,
+                        homeP2p: homeP2p,
+                      ),
+                    ),
+                  )
+                else if (cozyBg)
+                  Center(
+                    child: DecoratedBox(
+                      decoration: BoxDecoration(
+                        color: context.colors.background.withValues(alpha: 0.86),
+                        borderRadius: BorderRadius.circular(20),
+                      ),
+                      child: Padding(
+                        padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 10),
+                        child: _StatusBlock(
+                          state: state,
+                          connectedSince: _connectedSince,
+                          server: current,
+                          chainHome: chainHome,
+                          homeP2p: homeP2p,
+                        ),
+                      ),
                     ),
                   )
                 else
@@ -203,17 +300,31 @@ class _CozyServersViewState extends State<CozyServersView> with WidgetsBindingOb
                     state: state,
                     connectedSince: _connectedSince,
                     server: current,
+                    chainHome: chainHome,
+                    homeP2p: homeP2p,
                   ),
                 const VpnBadgeHint(padding: EdgeInsets.only(top: 16)),
                 const SizedBox(height: 24),
-                if (aero)
-                  _AeroServerCard(server: current, onTap: () => _openPicker(context, servers, current, state))
+                if (aero && aeroDisplayServer != null)
+                  _AeroServerCard(
+                    server: aeroDisplayServer,
+                    onTap: () => _openPicker(context, servers, current, chainTarget, state),
+                  )
                 else if (y2k)
-                  _Y2kServerCard(server: current, onTap: () => _openPicker(context, servers, current, state))
-                else
-                  _CurrentServerCard(
+                  _Y2kServerCard(
                     server: current,
-                    onTap: () => _openPicker(context, servers, current, state),
+                    titleOverride: chainHome?.serverTitle,
+                    subtitleOverride: chainHome?.serverSubtitle ?? homeP2p?.serverSubtitle,
+                    onTap: () => _openPicker(context, servers, current, chainTarget, state),
+                  )
+                else
+                  _backed(
+                    cozyBg,
+                    _CurrentServerCard(
+                      title: cardTitle,
+                      subtitle: cardSubtitle,
+                      onTap: () => _openPicker(context, servers, current, chainTarget, state),
+                    ),
                   ),
                 if (y2k) ...[
                   const SizedBox(height: 14),
@@ -230,11 +341,31 @@ class _CozyServersViewState extends State<CozyServersView> with WidgetsBindingOb
                 connectButton(size: 260),
                 const AntiDpiStatusLine(),
                 const SizedBox(height: 28),
-                _StatusBlock(
-                  state: state,
-                  connectedSince: _connectedSince,
-                  server: current,
-                ),
+                if (cozyBg)
+                  DecoratedBox(
+                    decoration: BoxDecoration(
+                      color: context.colors.background.withValues(alpha: 0.86),
+                      borderRadius: BorderRadius.circular(20),
+                    ),
+                    child: Padding(
+                      padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 10),
+                      child: _StatusBlock(
+                        state: state,
+                        connectedSince: _connectedSince,
+                        server: current,
+                        chainHome: chainHome,
+                        homeP2p: homeP2p,
+                      ),
+                    ),
+                  )
+                else
+                  _StatusBlock(
+                    state: state,
+                    connectedSince: _connectedSince,
+                    server: current,
+                    chainHome: chainHome,
+                    homeP2p: homeP2p,
+                  ),
                 const VpnBadgeHint(padding: EdgeInsets.only(top: 16)),
               ],
               serverPanel: Padding(
@@ -246,9 +377,12 @@ class _CozyServersViewState extends State<CozyServersView> with WidgetsBindingOb
                     borderRadius: BorderRadius.circular(28),
                     clipBehavior: Clip.antiAlias,
                     child: CozyServerPicker.panel(
-                      currentId: current.id,
+                      currentId: current?.id ?? '',
+                      currentChainId: chainTarget?.chain.id,
                       onOpenDetails: (server) => _openServerDetails(context, server),
-                      onPick: (server) => _switchTo(context, server, current, state),
+                      onOpenChainDetails: (chain) => _openChainEditor(context, chain),
+                      onPick: (server) => _switchToServer(context, server, current, chainTarget, state),
+                      onPickChain: (chain) => _switchToChain(context, chain, chainTarget, state),
                       onAdd: () => presentAddServerFlow(context, pushServerDetails: _pushServerDetailsScreen),
                     ),
                   ),
@@ -256,11 +390,7 @@ class _CozyServersViewState extends State<CozyServersView> with WidgetsBindingOb
               ),
             ),
       floatingActionButtonLocation: FloatingActionButtonLocation.centerFloat,
-      // Wide window: the petting button sits under Marsik, "+" is in the
-      // server panel.
-      // Not "!useWideLayout": that flipped the buttons when the threshold
-      // moved from 600 to 840 dp, and every phone lost "Add servers".
-      floatingActionButton: current != null && CozyServersView.useWideLayout(context)
+      floatingActionButton: hasTarget && CozyServersView.useWideLayout(context)
           ? null
           : SizedBox(
               width: double.infinity,
@@ -271,8 +401,6 @@ class _CozyServersViewState extends State<CozyServersView> with WidgetsBindingOb
                     padding: EdgeInsets.only(left: 16),
                     child: CatPettingButton(),
                   ),
-                  // Shrinks instead of pushing the cat off screen with a
-                  // large system font.
                   Flexible(
                     child: Padding(
                       padding: const EdgeInsets.only(left: 12, right: 16),
@@ -294,7 +422,7 @@ class _CozyServersViewState extends State<CozyServersView> with WidgetsBindingOb
 
     return ScaffoldWrapper(
       readable: false,
-      y2kLoud: true,
+      y2kLoud: !widget.plate,
       child: ScaffoldMessenger(
         key: _scaffoldMessengerKey,
         child: scaffold,
@@ -304,9 +432,29 @@ class _CozyServersViewState extends State<CozyServersView> with WidgetsBindingOb
 
   /// «City pop» on a phone: the scene is the page, the cassette panel holds the
   /// server and the keys. The same connect/switch code as the other looks.
-  Widget _buildCityPop(BuildContext context, List<Server> servers, Server current, VpnState state) {
-    final latency = ServerLatencyScope.of(context).resultFor(current.id);
+  Widget _buildCityPop(
+    BuildContext context,
+    List<Server> servers,
+    Server? current,
+    ChainTarget? chainTarget,
+    ChainHomePresentation? chainHome,
+    HomeServerPresentation? homeP2p,
+    VpnState state,
+  ) {
+    final latency = current == null || chainTarget != null
+        ? null
+        : ServerLatencyScope.of(context).resultFor(current.id);
     final since = _connectedSince;
+    final serverName = chainHome?.serverTitle ?? current!.serverData.name;
+    final serverSub = chainHome != null
+        ? (chainHome.statusDetail ?? chainHome.serverSubtitle)
+        : homeP2p != null
+        ? (homeP2p.statusDetail ?? homeP2p.serverSubtitle)
+        : current!.serverData.missingFromSubscription
+        ? context.ln.subscriptionServerGone
+        : current.serverData.subscriptionOverride
+        ? context.ln.subscriptionDifferent
+        : current.serverData.ipAddress;
 
     return ScaffoldWrapper(
       readable: false,
@@ -317,32 +465,33 @@ class _CozyServersViewState extends State<CozyServersView> with WidgetsBindingOb
           backgroundColor: Colors.transparent,
           body: CityHomeBody(
             state: state,
-            serverName: current.serverData.name,
-            serverSub: current.serverData.subscriptionOverride
-                ? context.ln.subscriptionDifferent
-                : current.serverData.ipAddress,
+            serverName: serverName,
+            serverSub: serverSub,
             pingMs: latency?.latency?.inMilliseconds,
             session: since == null ? null : DateTime.now().difference(since),
             onPlay: () {
               if (state == VpnState.disconnected) {
-                unawaited(ServerConnectionActions.connect(context, current));
+                unawaited(_connectTarget(context, current, chainTarget));
               } else if (cityIsTrouble(state)) {
-                unawaited(_reconnect(context, current));
+                unawaited(_reconnectTarget(context, current, chainTarget));
               }
             },
             onStop: () {
               if (state != VpnState.disconnected) unawaited(ServerConnectionActions.disconnect(context));
             },
-            onPickServer: () => _openPicker(context, servers, current, state),
+            onPickServer: () => _openPicker(context, servers, current, chainTarget, state),
             wideServers: CozyServersView.useWideLayout(context)
                 ? Material(
                     color: context.colors.backgroundSystem,
                     borderRadius: BorderRadius.circular(28),
                     clipBehavior: Clip.antiAlias,
                     child: CozyServerPicker.panel(
-                      currentId: current.id,
+                      currentId: current?.id ?? '',
+                      currentChainId: chainTarget?.chain.id,
                       onOpenDetails: (server) => _openServerDetails(context, server),
-                      onPick: (server) => _switchTo(context, server, current, state),
+                      onOpenChainDetails: (chain) => _openChainEditor(context, chain),
+                      onPick: (server) => _switchToServer(context, server, current, chainTarget, state),
+                      onPickChain: (chain) => _switchToChain(context, chain, chainTarget, state),
                       onAdd: () => presentAddServerFlow(context, pushServerDetails: _pushServerDetailsScreen),
                     ),
                   )
@@ -350,7 +499,6 @@ class _CozyServersViewState extends State<CozyServersView> with WidgetsBindingOb
             topActions: Row(
               mainAxisSize: MainAxisSize.min,
               children: [
-                // The City pop song (owner 02.11): left of the cat, off by default.
                 CityMusicScope(
                   builder: (context, on, toggle) => _CityRoundButton(
                     icon: on ? Icons.music_note_rounded : Icons.music_off_rounded,
@@ -374,36 +522,201 @@ class _CozyServersViewState extends State<CozyServersView> with WidgetsBindingOb
     );
   }
 
-  Future<void> _reconnect(BuildContext context, Server server) async {
-    await ServerConnectionActions.disconnect(context);
-    if (context.mounted) await ServerConnectionActions.connect(context, server);
+  /// «Аэро 2», «Приёмник», «Купе»: the moving picture with the panel under it.
+  Widget _buildPlate(
+    BuildContext context,
+    List<Server> servers,
+    Server? current,
+    ChainTarget? chainTarget,
+    ChainHomePresentation? chainHome,
+    HomeServerPresentation? homeP2p,
+    VpnState state,
+  ) {
+    final result = current == null || chainTarget != null
+        ? null
+        : ServerLatencyScope.of(context).resultFor(current.id);
+    final since = _connectedSince;
+    final listed = current == null ? servers : sortServersForDial(servers, current);
+    final serverName = chainHome?.serverTitle ?? current!.serverData.name;
+    final serverSub = chainHome != null
+        ? (chainHome.statusDetail ?? chainHome.serverSubtitle)
+        : homeP2p != null
+        ? (homeP2p.statusDetail ?? homeP2p.serverSubtitle)
+        : current!.serverData.missingFromSubscription
+        ? context.ln.subscriptionServerGone
+        : current.serverData.subscriptionOverride
+        ? context.ln.subscriptionDifferent
+        : current.serverData.ipAddress;
+
+    return ScaffoldWrapper(
+      readable: false,
+      y2kLoud: true,
+      child: ScaffoldMessenger(
+        key: _scaffoldMessengerKey,
+        child: Scaffold(
+          backgroundColor: Colors.transparent,
+          body: SceneHomeBody(
+            data: SceneHomeData(
+              state: state,
+              serverName: serverName,
+              serverSub: serverSub,
+              pingMs: result?.latency?.inMilliseconds,
+              unreachable: result != null && result.latency == null,
+              session: since == null ? null : DateTime.now().difference(since),
+              dial: [for (final server in listed) server.serverData.name],
+              dialIndex: current == null ? 0 : listed.indexWhere((server) => server.id == current.id),
+              onConnect: () => unawaited(_connectTarget(context, current, chainTarget)),
+              onDisconnect: () => unawaited(ServerConnectionActions.disconnect(context)),
+              onRetry: () => unawaited(_reconnectTarget(context, current, chainTarget)),
+              onPickServer: () => _openPicker(context, servers, current, chainTarget, state),
+            ),
+            notes: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                AntiDpiStatusLine(color: context.sceneNoteColor),
+                const VpnBadgeHint(padding: EdgeInsets.only(top: 8)),
+              ],
+            ),
+            wideServers: CozyServersView.useWideLayout(context)
+                ? Material(
+                    color: context.colors.backgroundSystem,
+                    borderRadius: BorderRadius.circular(28),
+                    clipBehavior: Clip.antiAlias,
+                    child: CozyServerPicker.panel(
+                      currentId: current?.id ?? '',
+                      currentChainId: chainTarget?.chain.id,
+                      onOpenDetails: (server) => _openServerDetails(context, server),
+                      onOpenChainDetails: (chain) => _openChainEditor(context, chain),
+                      onPick: (server) => _switchToServer(context, server, current, chainTarget, state),
+                      onPickChain: (chain) => _switchToChain(context, chain, chainTarget, state),
+                      onAdd: () => presentAddServerFlow(context, pushServerDetails: _pushServerDetailsScreen),
+                    ),
+                  )
+                : null,
+            topActions: Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                if (context.plateLook == PlateLook.train) ...[
+                  TrainSoundScope(
+                    active: state == VpnState.connected,
+                    builder: (context, on, toggle) => _CityRoundButton(
+                      icon: on ? Icons.volume_up_rounded : Icons.volume_off_rounded,
+                      tooltip: on ? context.ln.trainSoundOff : context.ln.trainSoundOn,
+                      onTap: toggle,
+                    ),
+                  ),
+                  const SizedBox(width: 8),
+                ],
+                const CatPettingButton(),
+                const SizedBox(width: 8),
+                _CityRoundButton(
+                  icon: Icons.add_rounded,
+                  tooltip: context.ln.addServers,
+                  onTap: () => presentAddServerFlow(context, pushServerDetails: _pushServerDetailsScreen),
+                ),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
   }
 
-  Future<void> _onConnectTap(BuildContext context, Server server, VpnState state) => state == VpnState.disconnected
-      ? ServerConnectionActions.connect(context, server)
+  Future<void> _connectTarget(BuildContext context, Server? server, ChainTarget? chainTarget) async {
+    if (chainTarget != null) {
+      if (!chainTarget.isReady) {
+        await _openChainEditor(context, chainTarget.chain);
+        return;
+      }
+      await ServerConnectionActions.connectChain(context, chainTarget);
+      return;
+    }
+    if (server != null) {
+      await ServerConnectionActions.connect(context, server);
+    }
+  }
+
+  Future<void> _reconnectTarget(BuildContext context, Server? server, ChainTarget? chainTarget) async {
+    await ServerConnectionActions.disconnect(context);
+    if (context.mounted) await _connectTarget(context, server, chainTarget);
+  }
+
+  Future<void> _onTargetConnectTap(
+    BuildContext context,
+    Server? server,
+    ChainTarget? chainTarget,
+    VpnState state,
+  ) => state == VpnState.disconnected
+      ? _connectTarget(context, server, chainTarget)
       : ServerConnectionActions.disconnect(context);
 
-  Future<void> _openPicker(BuildContext context, List<Server> servers, Server current, VpnState state) async {
-    final chosen = await CozyServerPicker.show(
+  Future<void> _openPicker(
+    BuildContext context,
+    List<Server> servers,
+    Server? current,
+    ChainTarget? chainTarget,
+    VpnState state,
+  ) async {
+    final chosen = await CozyServerPicker.showTarget(
       context,
-      currentId: current.id,
+      currentId: current?.id ?? '',
+      currentChainId: chainTarget?.chain.id,
       onOpenDetails: (server) => _openServerDetails(context, server),
+      onOpenChainDetails: (chain) => _openChainEditor(context, chain),
     );
     if (chosen == null || !context.mounted) return;
-    await _switchTo(context, chosen, current, state);
+    if (chosen is Chain) {
+      await _switchToChain(context, chosen, chainTarget, state);
+    } else if (chosen is Server) {
+      await _switchToServer(context, chosen, current, chainTarget, state);
+    }
   }
 
   /// Makes [chosen] the current server; while connected, reconnects to it.
-  Future<void> _switchTo(BuildContext context, Server chosen, Server current, VpnState state) async {
-    if (chosen.id == current.id) return;
+  Future<void> _switchToServer(
+    BuildContext context,
+    Server chosen,
+    Server? current,
+    ChainTarget? chainTarget,
+    VpnState state,
+  ) async {
+    if (chainTarget == null && chosen.id == current?.id) return;
 
     if (state == VpnState.disconnected) {
       ServersScope.controllerOf(context, listen: false).pickServer(chosen.id);
     } else {
-      // Switching while connected: reconnect to the chosen one.
       await ServerConnectionActions.disconnect(context);
       if (context.mounted) await ServerConnectionActions.connect(context, chosen);
     }
+  }
+
+  /// Makes [chosen] the current chain; while connected, reconnects to it.
+  Future<void> _switchToChain(
+    BuildContext context,
+    Chain chosen,
+    ChainTarget? currentChain,
+    VpnState state,
+  ) async {
+    if (currentChain?.chain.id == chosen.id) return;
+    final scope = ServersScope.controllerOf(context, listen: false);
+    final target = scope.resolveChain(chosen);
+    if (!target.isReady) {
+      await _openChainEditor(context, chosen);
+      return;
+    }
+
+    if (state == VpnState.disconnected) {
+      scope.pickChain(chosen.id);
+    } else {
+      await ServerConnectionActions.disconnect(context);
+      if (context.mounted) await ServerConnectionActions.connectChain(context, target);
+    }
+  }
+
+  Future<void> _openChainEditor(BuildContext context, Chain chain) async {
+    final controller = ServersScope.controllerOf(context, listen: false);
+    await context.push(ChainEditorScreen(existing: chain));
+    controller.fetchServers();
   }
 
   Future<void> _openServerDetails(BuildContext context, Server server) async {
@@ -426,6 +739,10 @@ class _CozyServersViewState extends State<CozyServersView> with WidgetsBindingOb
     controller.fetchServers();
   }
 }
+
+/// Veil backing behind the connect button / server card over a cozy photo.
+Widget _backed(bool on, Widget child, {bool circle = false}) =>
+    on ? CozyVeilBacking(circle: circle, child: child) : child;
 
 bool _isTrouble(VpnState state) => switch (state) {
   VpnState.waitingForRecovery || VpnState.recovering || VpnState.waitingForNetwork => true,
@@ -514,23 +831,39 @@ class _ConnectButton extends StatelessWidget {
 class _StatusBlock extends StatelessWidget {
   final VpnState state;
   final DateTime? connectedSince;
-  final Server server;
+  final Server? server;
+  final ChainHomePresentation? chainHome;
+  final HomeServerPresentation? homeP2p;
 
-  const _StatusBlock({required this.state, required this.connectedSince, required this.server});
+  const _StatusBlock({
+    required this.state,
+    required this.connectedSince,
+    required this.server,
+    this.chainHome,
+    this.homeP2p,
+  });
 
   @override
   Widget build(BuildContext context) {
     final colors = context.colors;
-    final title = switch (state) {
-      VpnState.connected => context.ln.trayStatusConnected,
-      VpnState.disconnected => context.ln.trayStatusDisconnected,
-      _ => context.ln.trayStatusConnecting,
-    };
-    final latency = ServerLatencyScope.of(context).resultFor(server.id);
+    final title =
+        chainHome?.statusTitle ??
+        homeP2p?.statusTitle ??
+        switch (state) {
+          VpnState.connected => context.ln.trayStatusConnected,
+          VpnState.disconnected => context.ln.trayStatusDisconnected,
+          _ => context.ln.trayStatusConnecting,
+        };
+    final latency = server != null && chainHome == null ? ServerLatencyScope.of(context).resultFor(server!.id) : null;
+    final overrideDetail = chainHome?.statusDetail ?? homeP2p?.statusDetail;
     final details = <String>[
-      if (state == VpnState.connected && connectedSince != null)
-        context.ln.cozySessionTime(_formatDuration(DateTime.now().difference(connectedSince!))),
-      if (latency?.latency != null) context.ln.cozyPing(latency!.latency!.inMilliseconds),
+      if (overrideDetail != null)
+        overrideDetail
+      else ...[
+        if (state == VpnState.connected && connectedSince != null)
+          context.ln.cozySessionTime(_formatDuration(DateTime.now().difference(connectedSince!))),
+        if (latency?.latency != null) context.ln.cozyPing(latency!.latency!.inMilliseconds),
+      ],
     ];
 
     final titleColor = state == VpnState.connected ? colors.accent : colors.neutralBlack;
@@ -560,10 +893,15 @@ class _StatusBlock extends StatelessWidget {
 }
 
 class _CurrentServerCard extends StatelessWidget {
-  final Server server;
+  final String title;
+  final String subtitle;
   final VoidCallback onTap;
 
-  const _CurrentServerCard({required this.server, required this.onTap});
+  const _CurrentServerCard({
+    required this.title,
+    required this.subtitle,
+    required this.onTap,
+  });
 
   @override
   Widget build(BuildContext context) {
@@ -588,9 +926,9 @@ class _CurrentServerCard extends StatelessWidget {
                       style: context.textTheme.labelMedium?.copyWith(color: colors.neutralDark),
                     ),
                     const SizedBox(height: 4),
-                    Text(server.serverData.name, style: context.textTheme.titleMedium),
+                    Text(title, style: context.textTheme.titleMedium),
                     Text(
-                      server.serverData.ipAddress,
+                      subtitle,
                       style: context.textTheme.bodySmall?.copyWith(color: colors.neutralDark),
                     ),
                   ],
@@ -607,14 +945,23 @@ class _CurrentServerCard extends StatelessWidget {
 
 /// «Y2K»: the current server on a clipped glass card.
 class _Y2kServerCard extends StatelessWidget {
-  final Server server;
+  final Server? server;
+  final String? titleOverride;
+  final String? subtitleOverride;
   final VoidCallback onTap;
 
-  const _Y2kServerCard({required this.server, required this.onTap});
+  const _Y2kServerCard({
+    required this.server,
+    this.titleOverride,
+    this.subtitleOverride,
+    required this.onTap,
+  });
 
   @override
   Widget build(BuildContext context) {
-    final latency = ServerLatencyScope.of(context).resultFor(server.id)?.latency;
+    final latency = titleOverride == null && server != null
+        ? ServerLatencyScope.of(context).resultFor(server!.id)?.latency
+        : null;
 
     return Y2kGlassCard(
       onTap: onTap,
@@ -629,11 +976,11 @@ class _Y2kServerCard extends StatelessWidget {
                   Y2kMicro(context.ln.cozyServer),
                   const SizedBox(height: 4),
                   Text(
-                    server.serverData.name,
+                    titleOverride ?? server?.serverData.name ?? '',
                     style: context.textTheme.titleMedium?.copyWith(color: Colors.white, fontWeight: FontWeight.w600),
                   ),
                   const SizedBox(height: 2),
-                  Y2kMicro(server.serverData.ipAddress, color: Y2kColors.dim),
+                  Y2kMicro(subtitleOverride ?? server?.serverData.ipAddress ?? '', color: Y2kColors.dim),
                 ],
               ),
             ),

@@ -118,9 +118,15 @@ Instead of a fixed prefix in `client_random` (32 bytes), each connection takes t
 - A subscription writes every link value into its keys on each update, switched-off ones included. It does not touch a key with the "Override subscription" switch ([subscriptions.en.md](subscriptions.en.md)).
 - The problem report shows the mode, and for a custom string the string itself.
 
-## Size masking (HTTP/2 padding)
+## Size masking (padding)
 
-The first frames of every HTTP/2 stream get the PADDED flag and random bytes within a per stream and per session budget (`traffic_shaper` and `select_padding_callback` in the core). The server needs no setup. Parameters, defaults and link tags: [padding.en.md](padding.en.md).
+The core supports three padding modes (off by default):
+
+- `off`: no padding is added.
+- `tls`: TLS 1.3 record padding driven by a scheme (works for `CONNECT`, and for `NineLives` when `xhttp_tls_pad` is enabled). Requires a core built with TLS 1.3 record padding callback support (BoringSSL `pad1` or OpenSSL >= 1.1.1).
+- `h2`: the first frames of every HTTP/2 stream get the PADDED flag and random bytes within a per stream and per session budget (`traffic_shaper` and `select_padding_callback` in the core); the server needs no setup.
+
+Parameters, scheme format, defaults and link tags (`0x44`, `0x46`-`0x4B`, `0x72`-`0x74`): [padding.en.md](padding.en.md).
 
 ## Turn off QUIC
 

@@ -121,9 +121,9 @@
   "antiDpiModeCustom": "Своя строка (как в ByeDPI)",
   "antiDpiDesyncLabel": "Строка обхода",
   "antiDpiDesyncHint": "-o1+s -d3+s",
-  "antiDpiDesyncHelper": "Части через пробел: -s, -o или -d и позиция. Подробнее - «?» у раздела",
+  "antiDpiDesyncHelper": "Части через пробел: -s, -o, -d, -r с позицией и -t с TTL. Подробнее - «?» у раздела",
   "antiDpiDesyncExamples": "Примеры:",
-  "antiDpiDesyncErrorUnknown": "«{token}»: можно только -s, -o и -d",
+  "antiDpiDesyncErrorUnknown": "«{token}»: можно только -s, -o, -d, -r и -t",
   "@antiDpiDesyncErrorUnknown": {
     "placeholders": {
       "token": {
@@ -149,6 +149,14 @@
   },
   "antiDpiDesyncErrorTooMany": "Не больше 8 частей",
   "antiDpiDesyncErrorOobWithoutTtl": "После -o нужна часть -d, иначе сервер зависнет",
+  "antiDpiDesyncErrorTtl": "«{token}»: TTL от 1 до 64, один раз и только вместе с -d",
+  "@antiDpiDesyncErrorTtl": {
+    "placeholders": {
+      "token": {
+        "type": "String"
+      }
+    }
+  },
   "antiDpiDesyncWrongFieldError": "В строке обхода ошибка",
   "antiDpiDesyncRequired": "Введите строку или выберите другой способ",
   "serverSectionBypass": "Обход блокировок",
@@ -198,7 +206,7 @@
   "helpAntiDpiModesTitle": "Способы",
   "helpAntiDpiModesBody": "Обычный - пакет уходит двумя кусками с паузой.\n1, 2, 3 - приёмы из ByeDPI: «срочный» (OOB) байт, который сервер выбрасывает, и кусок с TTL 1 - он теряется на первом маршрутизаторе, а потом система сама отправляет его ещё раз. Фильтр видит пакет не целиком или не по порядку.\nАвто - пробует 1, 2, 3 по очереди и запоминает, какой сработал в этой сети.",
   "helpAntiDpiCustomTitle": "Своя строка",
-  "helpAntiDpiCustomBody": "Части через пробел, по порядку:\n-s N - обычный разрыв после байта N;\n-o N - разрыв со «срочным» байтом;\n-d N - кусок до байта N уходит с TTL 1.\nN считается от начала пакета, отрицательное - от конца, с +s (или +h) - от начала имени сервера.\nПримеры: «-o1+s -d3+s» - это способ 3, «-d7» - способ 2, «-s1 -d3+s».\nНельзя: -r (сервер такой пакет отвергнет) и -o без -d после него (сервер зависнет). Синтаксис как в ByeDPI, но из его приёмов поддерживаются только эти три.",
+  "helpAntiDpiCustomBody": "Части через пробел, по порядку:\n-s N - обычный разрыв после байта N;\n-o N - разрыв со «срочным» байтом;\n-d N - кусок до байта N уходит с низким TTL;\n-r N - ClientHello делится на две TLS-записи на байте N;\n-t N - TTL для частей -d, от 1 до 64 (без -t он 1), один раз и только вместе с -d.\nN считается от начала пакета, отрицательное - от конца, с +s (или +h) - от начала имени сервера.\nПримеры: «-o1+s -d3+s» - это способ 3, «-d7» - способ 2, «-s1 -d3+s», «-r1+s», «-d3+s -t3».\nНельзя: -o без -d после него (сервер зависнет). Синтаксис как в ByeDPI, но из его приёмов поддерживаются только эти.",
   "helpTlsProfileTitle": "Отпечаток TLS",
   "helpTlsProfileBody": "Каким приложением выглядит соединение при рукопожатии. Лучше всего - как ваш браузер по умолчанию: тогда фильтр видит с вашего адреса один и тот же отпечаток. Без нужды не меняйте: смена отпечатка во время блокировки может продлить «заморозку» адреса.",
   "helpRuExitTitle": "Российский выход",
@@ -213,7 +221,7 @@
   "h2PaddingDescription": "Первые пакеты соединения дополняются случайными байтами. Только HTTP/2",
   "blockQuicLabel": "Отключить QUIC",
   "blockQuicDescription": "UDP на порт 443 не пропускается: браузеры и приложения переходят на TCP внутри туннеля",
-  "helpExpertBody": "Протокол: HTTP/2 (TCP) или HTTP/3 (QUIC); анти-DPI работает только с HTTP/2.\nСвой SNI: какое имя сервера показывать при рукопожатии вместо домена; сервер должен это имя принимать.\nМаскировка размеров: первые кадры каждого потока HTTP/2 дополняются случайными байтами (флаг PADDED, часть стандарта HTTP/2, сервер принимает его без настроек). Размеры первых запросов туннеля перестают быть одинаковыми, по ним труднее узнать VPN. Числа под переключателем задают, сколько кадров и сколько байт добавлять. Стоит немного трафика; по умолчанию выключено.\nClient Random: метка в начале случайного числа рукопожатия, по которой сервер узнаёт клиента. Ставится только по указанию администратора.",
+  "helpExpertBody": "Протокол: HTTP/2 (TCP) или HTTP/3 (QUIC); анти-DPI работает только с HTTP/2.\nСвой SNI: какое имя сервера показывать при рукопожатии вместо домена; сервер должен это имя принимать.\nРежимы набивки (маскировка размеров): три варианта, по умолчанию выключено. «Выкл» не добавляет лишние байты; «TLS» дополняет первые зашифрованные записи TLS по схеме (для CONNECT и NineLives); «HTTP/2» добавляет случайные байты к первым кадрам каждого потока HTTP/2 (флаг PADDED, сервер принимает его без настроек). Размеры первых пакетов туннеля перестают быть одинаковыми, стоит немного трафика.\nClient Random: метка в начале случайного числа рукопожатия, по которой сервер узнаёт клиента. Ставится только по указанию администратора.",
   "antiDpiStatusDirect": "Пробую без обхода…",
   "antiDpiStatusCut": "Похоже, фильтр режет соединение",
   "antiDpiStatusTechniqueSingle": "Включаю обход…",
@@ -343,8 +351,8 @@
   "copyLink": "Копировать ссылку",
   "linkCopiedSnackbar": "Ссылка скопирована в буфер обмена",
   "importLinkDialogTitle": "Импорт по ссылке",
-  "importLinkHint": "tt://?...",
-  "importLinkInvalidError": "Это не похоже на корректную ссылку сервера",
+  "importLinkHint": "tt://?... или cattunnel://subscription?...",
+  "importLinkInvalidError": "Это не похоже на корректную ссылку сервера или подписки",
   "scanQrCode": "Сканировать QR-код",
   "scanFromGallery": "Из галереи",
   "qrNoCodeInImage": "На картинке нет QR-кода",
@@ -446,12 +454,16 @@
   },
   "catPurrOn": "Мурлыканье включено",
   "catPurrOff": "Мурлыканье выключено",
-  "diagTitleChecking": "Марсик проверяет связь…",
+  "diagTitleChecking": "Марсик проверяет связь",
   "diagTitleDone": "Что мешает подключиться",
+  "diagTitleResolved": "Нашёл причину и обошёл её",
   "diagStepInternet": "Интернет",
-  "diagStepServer": "Сервер отвечает",
+  "diagStepDns": "Имя сервера",
+  "diagStepDnsSilent": "DNS молчит",
+  "diagStepDnsLying": "DNS врёт",
+  "diagStepServer": "Адрес и порт",
   "diagStepTls": "Защищённое соединение",
-  "diagStepAccess": "Доступ",
+  "diagStepAccess": "Ключ и данные",
   "diagStepTraffic": "Трафик после подключения",
   "diagStepNotChecked": "не проверял",
   "diagVerdictNoInternet": "Мурр... Телефон говорит, что интернета нет. Проверь Wi-Fi или мобильные данные.",
@@ -504,6 +516,11 @@
   "diagVerdictTrafficBlocked": "Сервер отвечает и принимает ключ, но подключение всё равно не поднимается. Похоже, провайдер душит трафик уже после входа.",
   "diagVerdictAddressFrozen": "Сервер не отвечает на подключение. Похоже, фильтр провайдера заморозил его адрес на 2 минуты. Каждая новая попытка продлевает заморозку, так что лучше подождать или переключиться на другой сервер.",
   "diagVerdictClockWrong": "Мяу! Часы на устройстве сильно спешат или отстают, и из-за этого не проходит проверка сертификатов. Включи «Дата и время сети» в настройках и подключись снова.",
+  "diagVerdictForeignServer": "По этому адресу ответил не наш сервер. Логин и пароль я не отправлял.",
+  "diagVerdictP2pOffline": "Дом сейчас не на связи. Проверь, включено ли домашнее устройство и есть ли там интернет.",
+  "diagVerdictP2pNoService": "Ни одна служба знакомства не ответила. Возможны три причины: сеть не пропускает UDP, на телефоне неверное время или не тот ключ дома.",
+  "diagVerdictP2pNoPath": "Дом на связи, но сети не дали соединиться напрямую. Попробуй Wi-Fi вместо мобильной сети или наоборот.",
+  "diagVerdictP2pNoAnswer": "По известному адресу дом не ответил. Адрес мог смениться.",
   "diagVerdictInconclusive": "Сеть до сервера в порядке, но почему не подключается, я так и не понял. Попробуй другой сервер или напиши администратору сервера.",
   "diagVerdictBypassNeeded": "Похоже, сеть режет прямое соединение, поэтому я включаю обход и пробую достучаться. Если не выйдет, попробуй другой сервер.",
   "diagAutoFailedPlain": "Я уже пробовал без обхода и {count, plural, one{{count} способ обхода} few{{count} способа обхода} many{{count} способов обхода} other{{count} способа обхода}}, ни один не прошёл.",
@@ -711,6 +728,7 @@
   "leakBrowserHint": "Браузер покажет утечки DNS и WebRTC - изнутри приложения их не проверить.",
   "leakRunAgain": "Проверить ещё раз",
   "connectionHelp": "Как устроено подключение",
+  "protocolsHelp": "Протоколы",
   "readme": "Справка",
   "startFailedAlertTitle": "VPN не запустился",
   "startFailedAlertBody": "Мурр... VPN даже не начал подключаться: телефон не дал ему запуститься. Так бывает, если рядом работает другой VPN, фаервол или модуль со своим туннелем. Выключи их и попробуй ещё раз. Не помогло - перезагрузи телефон или пришли отчёт, в нём будет настоящая причина.",
@@ -757,6 +775,25 @@
   "appearanceStyleCityPopDescription": "Токийская улица 80-х: стеклянные башни, неоновые вывески, мокрый асфальт и залив. Кассетная панель; время суток идёт по часам телефона, в светлой и в тёмной теме одинаково.",
   "appearanceStyleAero": "Аэро",
   "appearanceStyleAeroDescription": "Frutiger Aero: небо, трава, стекло и пузыри. Утро, день, вечер и ночь - по часам телефона.",
+  "appearanceStyleTrain": "Купе",
+  "appearanceStyleTrainDescription": "Окно вагона: на подключении поезд едет, без него стоит у станции. Утро, день, вечер и ночь за стеклом.",
+  "appearanceStyleRadio": "Приёмник",
+  "appearanceStyleRadioDescription": "Ламповый приёмник: серверы на шкале, стрелка ищет волну, зелёный глаз показывает связь.",
+  "appearanceStyleAero2": "Аэро 2",
+  "appearanceStyleAero2Description": "Озеро, стеклянный пузырь с Марсиком, ветряки и облака. Погода показывает связь, время суток по часам телефона.",
+  "sceneTrainOff": "Станция. Трафик идёт напрямую",
+  "sceneTrainWait": "Въезжаем в тоннель",
+  "sceneTrainTrouble": "Красный сигнал: связь прервалась",
+  "sceneRadioOff": "Трафик идёт напрямую",
+  "sceneRadioWait": "Ищу волну сервера",
+  "sceneRadioTrouble": "Тишина: связь прервалась",
+  "sceneAeroOff": "Трафик идёт напрямую",
+  "sceneAeroWait": "Жду ответа сервера",
+  "sceneAeroTrouble": "Связь прервалась, подключаюсь снова",
+  "sceneNoNetwork": "На устройстве нет сети, жду её",
+  "sceneTroubleTitle": "Нет связи",
+  "sceneTryAgain": "Попробовать ещё раз",
+  "sceneChange": "Сменить",
   "appearanceUseStyle": "Включить «{name}»",
   "@appearanceUseStyle": {
     "placeholders": {
@@ -769,6 +806,17 @@
   "appearanceThemeSystem": "Как на телефоне",
   "appearanceThemeLight": "Светлая",
   "appearanceThemeDark": "Тёмная",
+  "appearanceBackground": "Фон",
+  "appearanceBgNone": "Без фона",
+  "appearanceBgNature": "Природа",
+  "appearanceBgJapan": "Япония",
+  "appearanceBgSky": "Небо",
+  "appearanceBgCustom": "Своё фото",
+  "appearanceBgChoosePhoto": "Выбрать",
+  "appearanceBgRemovePhoto": "Убрать",
+  "appearanceBgCustomHint": "Фото хранится только на этом устройстве.",
+  "appearanceBgCustomError": "Не удалось открыть изображение. Прежний фон сохранён.",
+  "appearanceBgProcessing": "Обработка фото...",
   "cozyTapToConnect": "Нажми на Марсика, чтобы подключиться",
   "cozySessionTime": "Сеанс {time}",
   "cozyPing": "Пинг {ms} мс",
@@ -815,7 +863,7 @@
     }
   },
   "whatsNewTitle": "Что нового в {version}",
-  "whatsNewBody": "• Ротация IP: один ключ может работать через несколько серверов по очереди, сервер меняется через случайное время. Настройки сервера, вкладка «Ротация IP»\n• Серверы идут в порядке подписки, любимые можно отметить звёздочкой: они всегда сверху\n• Подписки и «Свои ключи» собраны в отдельные группы, их можно переставлять и переименовывать\n• Пинг рядом с ключом теперь берётся из самого подключения, приложение больше не стучится к серверам в обход защищённого соединения\n• Профили TLS: Chrome 157, Firefox 160 и «Как приложение Android». Safari убран, ключи с ним теперь идут как браузер по умолчанию\n• В список исключений добавлено больше российских приложений, в том числе ПСБ\n• Мелкие исправления",
+  "whatsNewBody": "• P2P-подключение к дому (экспериментальный режим): прямой зашифрованный туннель к домашнему роутеру за NAT через службу знакомства и QR-код\n• Цепочки из двух серверов: например, «Дом (P2P)» → зарубежный сервер\n• Маскировка CatWhiskers («Усы»): набивка записей TLS 1.3 и настраиваемые схемы (для CONNECT и NineLives)\n• keepalive по умолчанию (60–240 с, сигнал check), чтобы соединения не засыпали за NAT\n• Заметно снижен расход батареи в фоне (исправлены таймеры, лишние просыпания и запись логов)\n• Новые оформления: в «Купе» запоминается выбранный свет, а при выключении VPN поезд останавливается вместе со звуком\n• Единая форма настроек ключа, улучшенная работа с подписками и мелкие исправления",
   "whatsNewPickStyle": "Какой главный экран тебе больше нравится?",
   "whatsNewChangeLater": "Поменять можно в любой момент: Настройки → Оформление.",
   "whatsNewDone": "Готово",
@@ -1026,8 +1074,8 @@
   "expertXhttpLabel": "Транспорт NineLives",
   "expertXhttpDescription": "Данные идут парой запросов GET и POST вместо CONNECT",
   "expertNineLivesEncryptionLabel": "Шифрование NineLives",
-  "expertNineLivesEncryptionDescription": "Своё шифрование внутри TLS. Если выключить, данные защищает только TLS",
-  "expertNineLivesEncryptionNoKey": "Сервер не прислал ключ",
+  "expertNineLivesEncryptionDescription": "Включено: сервер прислал ключ, без шифрования он не пускает",
+  "expertNineLivesEncryptionNoKey": "Выключено: сервер без ключа, данные защищает только TLS",
   "expertXhttpPathLabel": "Префикс пути",
   "expertXhttpPathHint": "/api/v2/",
   "expertNumberWrong": "Нужно целое число",
@@ -1046,7 +1094,7 @@
   "helpKeepaliveTitle": "Keepalive",
   "helpKeepaliveBody": "Простаивающий туннель иногда закрывается: сервер считает сессию ненужной, а мобильная сеть может тихо заморозить соединение. Keepalive шлёт сигнал на пустой сессии, чтобы она осталась живой.\nИнтервал: движок берёт случайное число от указанного до четырёх указанных, так что при 60 секундах пинг будет раз в 60..240 секунд.\nСигнал: проверка сессии (лёгкий запрос, сервер считает его запросом и не закрывает туннель) или кадр HTTP/2 PING (так делают браузеры, но сервер его запросом не считает, поэтому туннель он не держит).\nВремя жизни сессии: сколько секунд сессия живёт без сигнала. 0 значит: пока сервер держит сессию.",
   "helpXhttpTitle": "NineLives",
-  "helpXhttpBody": "Обычно туннель говорит с сервером запросами CONNECT. В режиме NineLives каждое соединение приложения несёт пара запросов: GET вниз и POST вверх, а адрес назначения едет внутри тела. Снаружи это обычные HTTP-запросы.\nВнутри TLS данные дополнительно шифруются ключом сервера (переключатель «Шифрование NineLives»). После короткого обрыва связи сессия продолжается, соединения приложений не рвутся.",
+  "helpXhttpBody": "Обычно туннель говорит с сервером запросами CONNECT. В режиме NineLives каждое соединение приложения несёт пара запросов: GET вниз и POST вверх, а адрес назначения едет внутри тела. Снаружи это обычные HTTP-запросы.\nЕсли сервер прислал ключ, данные внутри TLS шифруются ещё раз, и это обязательно: без шифрования такой сервер не пустит. Если ключа нет, данные защищает только TLS. После короткого обрыва связи сессия продолжается, соединения приложений не рвутся. Подробно: «Помощь» → «Протоколы».",
   "expertSettingsWrong": "Проверьте значения в разделе «Для экспертов»",
   "reportDesktopSaved": "Отчёт сохранён: {path}. Текст уже в буфере обмена. Отправьте файл или текст администратору.",
   "reportOpenFolder": "Открыть папку",
@@ -1062,8 +1110,12 @@
   "diagDesktopNetworkHint": "Откройте системные настройки → Сеть или Wi-Fi. Подключитесь к своей сети и откройте браузер: возможно, нужно войти в сеть. Затем повторите проверку.",
   "cityMusicOn": "Включить музыку",
   "cityMusicOff": "Выключить музыку",
+  "trainSoundOn": "Включить звук поезда",
+  "trainSoundOff": "Выключить звук поезда",
   "subscriptionLinkAdded": "Подписка добавлена",
   "subscriptionLinkFailed": "Ссылка не сработала. Получите новую ссылку и повторите.",
+  "serverDetailsLoadError": "Не удалось загрузить данные формы сервера. Проверьте доступ к папке данных приложения и повторите попытку.",
+  "retry": "Повторить",
   "closeAppTitle": "Закрыть CatTunnel?",
   "closeAppDescription": "Свернуть в трей или выйти? Если VPN подключён, при выходе он отключится.",
   "closeAppNoTrayDescription": "Выйти из CatTunnel? При выходе VPN отключится.",
@@ -1078,6 +1130,7 @@
   "subscriptionOverride": "Выше подписки",
   "subscriptionOverrideDescription": "Свои настройки этого сервера вместо подписки",
   "subscriptionDifferent": "Ключ отличается от серверного",
+  "subscriptionServerGone": "Нет в подписке",
   "subscriptionRestore": "Вернуть как на сервере",
   "subscriptionChallengeWrong": "Неверно. Попробуй другой вопрос.",
   "subscriptionRestoreFailed": "Не удалось получить ключ с сервера. Настройки сохранены.",
@@ -1102,6 +1155,10 @@
   "networkCheckDnsMatch": "DNS совпадает с адресом подписки.",
   "networkCheckDnsDifferent": "DNS отличается от адреса подписки. Это может быть балансировка, а не подмена.",
   "networkCheckDnsUnknown": "Не удалось сравнить DNS с IP подписки.",
+  "networkCheckDnsSilent": "DNS этой сети не ответил.",
+  "networkCheckDnsLies": "DNS этой сети дал чужой адрес.",
+  "networkCheckSameAddress": "Адрес тот же, что у «{server}». Защищённое соединение проверил там.",
+  "@networkCheckSameAddress": {"placeholders": {"server": {"type": "String"}}},
   "networkCheckReachable": "доступен",
   "networkCheckUnreachable": "не отвечает или закрыт",
   "networkCheckDiagnosis": "Вывод Марсика",
@@ -1121,5 +1178,562 @@
   "subscriptionPollDecrypt": "Расшифровка не удалась",
   "subscriptionPollMilliseconds": "{value} мс",
   "subscriptionPollSeconds": "{value} с",
-  "subscriptionPollClose": "Закрыть"
+  "subscriptionPollClose": "Закрыть",
+  "postQuantumTls": "Постквантовый обмен ключами TLS",
+  "postQuantumTlsDescription": "Включено по умолчанию, как в Chrome. Без него ClientHello меньше, но отпечаток уже не как у Chrome.",
+  "expertUploadFrameLabel": "Кадр отдачи клиента, байт",
+  "expertUploadFrameHint": "1024..16375 (max = 16375). Не выше значения из ключа.",
+  "expertXmuxConnsMinLabel": "Мин. TLS в пуле",
+  "expertXmuxConnsMaxLabel": "Макс. TLS в пуле",
+  "expertXmuxStreamsMinLabel": "Мин. потоков на TLS",
+  "expertXmuxStreamsMaxLabel": "Макс. потоков на TLS",
+  "expertXmuxPauseMinLabel": "Мин. пауза рукопожатий, мс",
+  "expertXmuxPauseMaxLabel": "Макс. пауза рукопожатий, мс",
+  "expertXmuxHandshakesPerMinLabel": "Рукопожатий в минуту",
+  "expertXmuxLifetimeMinLabel": "Мин. срок жизни TLS, с",
+  "expertXmuxLifetimeMaxLabel": "Макс. срок жизни TLS, с",
+  "expertShapeNotMeasuredHint": "Форма трафика с этим значением не измерялась.",
+  "keyGroupConnection": "Подключение",
+  "keyGroupNineLives": "NineLives",
+  "keyGroupPad": "PAD",
+  "keyGroupXmux": "Пул соединений",
+  "keyGroupHeaders": "Заголовки",
+  "keyFieldSourceDefault": "по умолчанию",
+  "keyFieldSourceKey": "из ключа",
+  "keyFieldSourceSubscription": "из подписки",
+  "keyFieldSourceUser": "изменено",
+  "keyFieldSourceDefaultSemantics": "по умолчанию",
+  "keyFieldSourceKeySemantics": "из ключа",
+  "keyFieldSourceSubscriptionSemantics": "из подписки",
+  "keyFieldSourceUserSemantics": "изменено вами",
+  "keyFieldDetailsWhatItDoes": "Что делает",
+  "keyFieldDetailsAllowedValues": "Допустимые значения",
+  "keyFieldDetailsOwner": "Кто задаёт",
+  "keyFieldDetailsSource": "Источник значения",
+  "keyFieldDetailsClose": "Закрыть",
+  "keyFieldDetailsOwnerServerOrUser": "Задаётся в ключе или подписке; пользователь может изменить вручную.",
+  "keyFieldDetailsOwnerServerOnly": "Задаётся только сервером или движком.",
+  "keyFieldDetailsOwnerUser": "Задаётся пользователем на этом устройстве.",
+  "keyPadTechLabel": "Технология набивки",
+  "keyPadTechOff": "Выключена",
+  "keyPadTechCatWhiskers": "CatWhiskers",
+  "keyPadTechCustom": "Своя настройка",
+  "keyPadTechDetail": "CatWhiskers: технология набивки CatTunnel. Добавляет случайные байты к записям TLS: к вложенному TLS, заголовкам, служебным кадрам и данным HTTP/2, чтобы размеры пакетов не выдавали туннель. Числа задаёт приложение. «Своя настройка» открывает режим и строку PAD для ручной правки.",
+  "keyPadModeLabel": "Режим PAD",
+  "keyPadModeOff": "Выключен",
+  "keyPadModeTls": "TLS",
+  "keyPadModeH2": "HTTP/2",
+  "keyPadSchemeLabel": "Схема PAD",
+  "keyPadSchemeHint": "v=1;tls=64-320/*;hdr=16-96/*;ctrl=40-90/*;data=16-128/*@20;cap=16384;sbuf=8192;buf=262144",
+  "keyPadSchemeDetail": "Строка набивки записей TLS 1.3 для своей настройки: правила tls, hdr, ctrl, data и лимиты добавляемых байт. Обычно приходит из ключа или подписки.",
+  "keyPadSchemeTlsEmptyWarning": "Внимание: без схемы набивка записей TLS не включается. Задайте схему или выключите этот режим.",
+  "keyXhttpTlsPadLabel": "TLS-паддинг NineLives",
+  "keyXhttpTlsPadDescription": "Добавлять паддинг к TLS-записям в транспорте NineLives",
+  "keyXhttpPadSummaryLabel": "Набивка аплинка NineLives (PAD 0x06)",
+  "keyXhttpPadDescription": "Кадры PAD 0x06 на отдаче (0x5A-0x5D). Клиент начинает их на каждом подключении внутри туннеля, сервер на сессию.",
+  "keyXhttpPadFramesLabel": "Кадров PAD 0x06 на подключение",
+  "keyXhttpPadMinBytesLabel": "Мин. байт в кадре PAD 0x06",
+  "keyXhttpPadMaxBytesLabel": "Макс. байт в кадре PAD 0x06",
+  "keyXhttpPadBudgetLabel": "Бюджет PAD 0x06, байт",
+  "keyXhttpPadOff": "Выключен (0 кадров)",
+  "keyXhttpPadOn": "{frames} кадр., {min}..{max} байт, бюджет {budget} байт",
+  "@keyXhttpPadOn": {
+    "placeholders": {
+      "frames": {
+        "type": "int"
+      },
+      "min": {
+        "type": "int"
+      },
+      "max": {
+        "type": "int"
+      },
+      "budget": {
+        "type": "int"
+      }
+    }
+  },
+  "keyHeadersReadOnlyNote": "правка в 1.6",
+  "keyHeadersReadOnlyHint": "Фиксированные заголовки движка. В 1.5.10 только просмотр, правка в 1.6.",
+  "keyHeadersDetailBody": "Фиксированный заголовок HTTP/2, который движок отправляет в запросах туннеля. В 1.5.10 только просмотр.",
+  "keyHeadersAllowedValues": "Фиксировано движком (правка в 1.6)",
+  "importDuplicateTitle": "Сервер уже есть",
+  "importDuplicateMessage": "Ключ совпадает с «{serverName}» (адрес, логин, пароль). Обновить его или добавить новым?",
+  "@importDuplicateMessage": {
+    "placeholders": {
+      "serverName": {
+        "type": "String"
+      }
+    }
+  },
+  "importDuplicateUpdate": "Обновить",
+  "importDuplicateAddNew": "Добавить новым",
+  "importDuplicateCancel": "Отмена",
+  "keyQuicTransportNote": "Для HTTP/3 (QUIC) настройки NineLives, PAD, пула соединений, кадра отдачи и CatTail не используются.",
+  "keyPadSchemeH2OnlyHint": "В режиме HTTP/2 работают только правила hdr и data.",
+  "padSchemeInvalidError": "Неверная схема PAD: проверьте пределы и убедитесь, что мин < макс.",
+  "padSchemeSummaryLabel": "Итоговая строка",
+  "padSchemePresetCatWhiskers": "Строка как у CatWhiskers",
+  "padSchemePresetCustom": "Строка своя",
+  "padSchemeEmpty": "Пусто (набивка по схеме выключена)",
+  "padSchemePasteButton": "Вставить строку",
+  "padSchemeClearButton": "Очистить",
+  "padSchemePasteTitle": "Вставить строку схемы",
+  "padSchemeApplyButton": "Применить",
+  "padRuleTlsLabel": "tls (вложенный TLS)",
+  "padRuleHdrLabel": "hdr (заголовки H2)",
+  "padRuleCtrlLabel": "ctrl (служебные H2)",
+  "padRuleDataLabel": "data (данные H2)",
+  "padRuleMinLabel": "Мин, Б",
+  "padRuleMaxLabel": "Макс, Б",
+  "padRuleCountLabel": "Кол-во",
+  "padRuleAllLabel": "Все (*)",
+  "padRuleProbLabel": "Вероятн., %",
+  "padSchemeCapLabel": "Макс. запись TLS (cap), Б",
+  "padSchemeSbufLabel": "Бюджет потока (sbuf), Б",
+  "padSchemeBufLabel": "Бюджет сессии (buf), Б",
+  "padSchemeErrorConstant": "Фиксированная набивка запрещена: мин должно быть меньше макс.",
+  "padSchemeErrorInverted": "Минимум больше максимума.",
+  "padSchemeErrorRange": "Допустимый диапазон: {min}..{max}",
+  "@padSchemeErrorRange": {
+    "placeholders": {
+      "min": {
+        "type": "int"
+      },
+      "max": {
+        "type": "int"
+      }
+    }
+  },
+  "subscriptionImportConfirmTitle": "Добавить подписку?",
+  "subscriptionImportConfirmBody": "Приложение обратится к этому серверу, отправит данные устройства (ключ, ID, ОС и модель) и добавит полученную подписку.",
+  "subscriptionImportConfirmAction": "Добавить",
+  "padSchemeErrorCapRange": "Допустимо 0 или {min}..{max}",
+  "@padSchemeErrorCapRange": {
+    "placeholders": {
+      "min": {
+        "type": "int"
+      },
+      "max": {
+        "type": "int"
+      }
+    }
+  },
+  "keyValueOn": "Включён",
+  "keyValueOff": "Выключен",
+  "keyValueNone": "Нет",
+  "keyValueHidden": "Задан",
+  "keyValueDefault": "По умолчанию",
+  "keyValueOwn": "Своя",
+  "keyNumberAboveMax": "Минимум не может быть больше максимума",
+  "keyShowValue": "Показать",
+  "keyHideValue": "Скрыть",
+  "keyCertificateDetail": "Сертификат сервера (PEM), если он самоподписанный",
+  "keyCertificateRemove": "Убрать сертификат",
+  "keyBypassHint": "Сам подбирает способ для сети",
+  "keyBypassAuto": "Авто",
+  "keyBypassBasic": "Базовый",
+  "keyBypassCustom": "Свой",
+  "keyBypassNumber": "Способ {n}",
+  "@keyBypassNumber": {
+    "placeholders": {
+      "n": {
+        "type": "int"
+      }
+    }
+  },
+  "keyBlockHttp3": "Не действует: выбран HTTP/3",
+  "keyBlockConnect": "Не действует: выбран обычный способ (CONNECT)",
+  "keyBlockNineLives": "Не действует: выбран NineLives",
+  "keyBlockDesync": "Не действует: в обходе выбран не «Свой»",
+  "keyBlockPadPreset": "Не действует: выбрана набивка CatWhiskers",
+  "keyBlockPadOff": "Не действует: набивка выключена",
+  "keyBlockScheme": "Не действует: в режиме HTTP/2 работает схема PAD",
+  "keyBlockSwitchedOff": "Не действует: «{name}» выключен",
+  "@keyBlockSwitchedOff": {
+    "placeholders": {
+      "name": {
+        "type": "String"
+      }
+    }
+  },
+  "keyBlockP2p": "Не действует: ключ дома (P2P)",
+  "keyDnsLabel": "DNS-серверы",
+  "keySniDetail": "Имя сервера в рукопожатии TLS (SNI), если нужно другое",
+  "keySniPoolLabel": "Запасные имена сервера (SNI)",
+  "keySniPoolDetail": "Дополнительные имена из ключа (тег 0x52) для параллельных соединений и подбора",
+  "keySniPoolEmpty": "В ключе нет запасных имён",
+  "keyMethodLabel": "Способ подключения",
+  "keyMethodDetail": "Как трафик идёт к серверу. Выбирает протокол и NineLives сразу; старые ключи не переписывает.",
+  "keyMethodHint": "Обычный CONNECT, NineLives, HTTP/3",
+  "keyMethodConnect": "Обычный (CONNECT)",
+  "keyMethodConnectHint": "Обычный HTTP/2 CONNECT",
+  "keyMethodNineLives": "NineLives",
+  "keyMethodHttp3": "HTTP/3",
+  "keyMethodHttp3Hint": "Поверх QUIC (UDP)",
+  "keyXhttpPathDetail": "Префикс пути HTTP/2-запросов для NineLives (начинается с /)",
+  "keyServerKeyLabel": "Ключ сервера NineLives",
+  "keyServerKeyDetail": "Публичный ключ сервера из подписки (тег 0x51). Только для чтения.",
+  "keyServerKeyNone": "Сервер не прислал ключ",
+  "keyPadLabel": "Набивка",
+  "keyPadHint": "Добавляет случайные байты, чтобы размеры пакетов меньше выдавали VPN",
+  "keyPadModeDetail": "На каком уровне добавлять набивку: TLS-записи, HTTP/2 или выключено",
+  "keyUplinkBytesLabel": "Байт в кадре PAD 0x06",
+  "keyMaskFramesLabel": "Кадров старой набивки HTTP/2",
+  "keyMaskBytesLabel": "Байт старой набивки HTTP/2",
+  "keyUploadFrameDetail": "Максимальный размер кадра отдачи, байт",
+  "keyLimitFromKey": "Предел из ключа: {n}",
+  "@keyLimitFromKey": {
+    "placeholders": {
+      "n": {
+        "type": "String"
+      }
+    }
+  },
+  "keyFloorFromKey": "Минимум из ключа: {n}",
+  "@keyFloorFromKey": {
+    "placeholders": {
+      "n": {
+        "type": "String"
+      }
+    }
+  },
+  "keyPoolConnsLabel": "Соединений одновременно",
+  "keyPoolStreamsLabel": "Потоков на соединение",
+  "keyPoolPauseLabel": "Пауза между рукопожатиями, мс",
+  "keyPoolLifetimeLabel": "Срок жизни TLS, секунд",
+  "keySectionCatTail": "CatTail",
+  "keySubscriptionLabel": "Подписка «{name}»",
+  "@keySubscriptionLabel": {
+    "placeholders": {
+      "name": {
+        "type": "String"
+      }
+    }
+  },
+  "keyRoutingLabel": "Что идёт через VPN",
+  "keyRoutingHint": "Профиль маршрутизации",
+  "keyAllSettingsLabel": "Все настройки ключа",
+  "keyChangedCount": "Изменено: {n}",
+  "@keyChangedCount": {
+    "placeholders": {
+      "n": {
+        "type": "int"
+      }
+    }
+  },
+  "keySearchHint": "Поиск по настройкам",
+  "keySearchEmpty": "Ничего не нашлось. Попробуй другое слово",
+  "keyRestoreSection": "Вернуть раздел как было",
+  "keyRestoreFromSubscription": "Вернуть как в подписке",
+  "keyShapeNotMeasured": "Форма трафика с твоими числами не измерялась",
+  "keyFieldSourceAboveSubscription": "выше подписки",
+  "keyFieldSourceAboveSubscriptionSemantics": "выше подписки",
+  "keyWasValue": "было {value}",
+  "@keyWasValue": {
+    "placeholders": {
+      "value": {
+        "type": "String"
+      }
+    }
+  },
+  "keySectionAccess": "Адрес и вход",
+  "keySectionLook": "Вид соединения",
+  "keySectionBypass": "Обход блокировок",
+  "keySectionNineLives": "NineLives",
+  "keySectionPad": "Набивка",
+  "keySectionPool": "Пул соединений",
+  "keySectionKeepalive": "Поддержание связи",
+  "keySectionRotation": "Ротация IP",
+  "keySectionDns": "DNS и IPv6",
+  "keySectionHeaders": "Заголовки",
+  "keySectionP2p": "Дом (P2P)",
+  "keySectionP2pHomeOnly": "только у ключа дома",
+  "keySectionP2pStubBody": "Настройки выхода через дом (службы знакомства, известный адрес, маска) доступны только для ключа дома (P2P).",
+  "keySectionHeadersEngine": "движок",
+  "keyRotationAddressesCount": "{count, plural, one{{count} адрес} few{{count} адреса} many{{count} адресов} other{{count} адреса}}",
+  "@keyRotationAddressesCount": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "keyRotationAddressesLabel": "Адреса и имена (SNI)",
+  "keySetupRowAction": "Настроить",
+  "keyHeadersHonestNote": "Заголовки задаёт движок. Пока только просмотр, без редактирования.",
+  "addChainOption": "Цепочка",
+  "addHomeOption": "Дом/P2P",
+  "addChainCaption": "Цепочка: два сервера подряд.",
+  "addHomeCaption": "Дом: выход через домашний интернет.",
+  "chainNewTitle": "Новая цепочка",
+  "chainEditTitle": "Цепочка",
+  "chainNameLabel": "Имя",
+  "chainDefaultName": "{first}, затем {second}",
+  "@chainDefaultName": {
+    "placeholders": {
+      "first": {
+        "type": "String"
+      },
+      "second": {
+        "type": "String"
+      }
+    }
+  },
+  "chainStepFirstLabel": "1. Первым подключаюсь к",
+  "chainStepSecondLabel": "2. Через него выхожу из",
+  "chainChooseServer": "Выбрать",
+  "chainChangeServer": "Сменить",
+  "chainFirstPickerTitle": "Первый сервер",
+  "chainSecondPickerTitle": "Второй сервер",
+  "chainNotEligibleSection": "Не подходят для второго места",
+  "chainIneligibleHttp3": "ключ на HTTP/3",
+  "chainIneligibleCatTail": "в ключе включён CatTail",
+  "chainIneligibleP2p": "P2P бывает только первым",
+  "chainIneligibleSameAsFirst": "уже стоит первым",
+  "chainSecondPaddingLabel": "Набивка у второго",
+  "chainSecondPaddingHint": "Можно выключить, если {first} за границей. Если он в России, оставь включённой",
+  "@chainSecondPaddingHint": {
+    "placeholders": {
+      "first": {
+        "type": "String"
+      }
+    }
+  },
+  "chainKillSwitchOn": "включён",
+  "chainKillSwitchLocked": "В цепочке не выключается",
+  "chainKillSwitchSettingsNote": "Включён, пока выбрана цепочка",
+  "chainSubtitleExit": "Цепочка, сайты видят {server}",
+  "@chainSubtitleExit": {
+    "placeholders": {
+      "server": {
+        "type": "String"
+      }
+    }
+  },
+  "chainStatusConnectingFirst": "Подключаюсь к {first}",
+  "@chainStatusConnectingFirst": {
+    "placeholders": {
+      "first": {
+        "type": "String"
+      }
+    }
+  },
+  "chainStatusConnectingSecond": "{first} на связи, подключаюсь к {second}",
+  "@chainStatusConnectingSecond": {
+    "placeholders": {
+      "first": {
+        "type": "String"
+      },
+      "second": {
+        "type": "String"
+      }
+    }
+  },
+  "chainErrorFirstDown": "{first} не отвечает, до {second} дело не дошло",
+  "@chainErrorFirstDown": {
+    "placeholders": {
+      "first": {
+        "type": "String"
+      },
+      "second": {
+        "type": "String"
+      }
+    }
+  },
+  "chainErrorSecondDown": "{first} на связи, {second} не отвечает",
+  "@chainErrorSecondDown": {
+    "placeholders": {
+      "first": {
+        "type": "String"
+      },
+      "second": {
+        "type": "String"
+      }
+    }
+  },
+  "chainErrorSecondRefused": "{second} отказал в подключении",
+  "@chainErrorSecondRefused": {
+    "placeholders": {
+      "second": {
+        "type": "String"
+      }
+    }
+  },
+  "chainErrorKeyRejected": "{server} не принял ключ",
+  "@chainErrorKeyRejected": {
+    "placeholders": {
+      "server": {
+        "type": "String"
+      }
+    }
+  },
+  "chainInternetBlocked": "Интернет закрыт до восстановления",
+  "chainServerMissing": "Сервера «{server}» больше нет. Выбери другой",
+  "@chainServerMissing": {
+    "placeholders": {
+      "server": {
+        "type": "String"
+      }
+    }
+  },
+  "chainNeedTwoServers": "Добавь хотя бы два сервера, чтобы собрать цепочку",
+  "chainDeleteTitle": "Удалить цепочку?",
+  "chainDeleteDescription": "Цепочка «{name}» будет удалена. Серверы останутся в списке.",
+  "@chainDeleteDescription": {
+    "placeholders": {
+      "name": {
+        "type": "String"
+      }
+    }
+  },
+  "chainDeletedSnackbar": "Цепочка удалена",
+  "chainSavedSnackbar": "Цепочка сохранена",
+  "chainRetry": "Попробовать ещё раз",
+  "chainStop": "Стоп",
+  "chainStatusNoConnection": "Нет связи",
+  "homeAddTitle": "Добавить дом",
+  "homeScanQrButton": "Сканировать QR с домашнего устройства",
+  "homePasteLinkButton": "Вставить ссылку",
+  "homeManualExpand": "Ввести вручную",
+  "homeDefaultName": "Дом",
+  "homeKeyLabel": "Ключ дома",
+  "homeCertNameLabel": "Имя сертификата",
+  "homeServicesLabel": "Службы знакомства",
+  "homeServicesCount": "{count} из {max}",
+  "@homeServicesCount": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      },
+      "max": {
+        "type": "int"
+      }
+    }
+  },
+  "homeServiceNumber": "Служба знакомства {index}",
+  "@homeServiceNumber": {
+    "placeholders": {
+      "index": {
+        "type": "int"
+      }
+    }
+  },
+  "homeServiceNotAdded": "не добавлена",
+  "homeKnownAddressLabel": "Известный адрес",
+  "homeKnownAddressHint": "нужен, если порт проброшен или есть IPv6",
+  "homeKnownAddPrompt": "Адрес дома, если знаешь",
+  "homeMaskLabel": "Маска",
+  "homeMaskHint": "Прячет вид QUIC на прямом пути",
+  "homeRememberAddressLabel": "Запоминать адрес дома",
+  "homeRememberLastSeen": "последний: {when}",
+  "@homeRememberLastSeen": {
+    "placeholders": {
+      "when": {
+        "type": "String"
+      }
+    }
+  },
+  "homeRememberNone": "адрес пока не запомнен",
+  "homeForgetAddress": "Забыть",
+  "homeForgetAddressFull": "Забыть адрес дома",
+  "homeKnockFirstLabel": "Стучаться сразу",
+  "homeKnockFirstHint": "Пробовать прежний адрес одновременно со службами",
+  "homeSaveButton": "Сохранить дом",
+  "homeSavedSnackbar": "Дом добавлен",
+  "homeAddressForgottenSnackbar": "Адрес дома забыт",
+  "homeLinkNotHomeError": "Это ссылка обычного сервера, а не дома",
+  "homeValidationKeyInvalid": "Ключ дома должен быть 32 байта в base64",
+  "homeValidationServicesOrKnown": "Укажи хотя бы одну службу знакомства или известный адрес (IP:порт)",
+  "homeValidationAddressFormat": "Формат: IP:порт (например 192.0.2.1:3000)",
+  "homeStatusSearching": "Ищу дом",
+  "homeStatusConnectedSub": "Прямой путь, выход через дом",
+  "homeStatusReconnecting": "Связь с домом пропала, ищу снова",
+  "homeFailureOffline": "Дом сейчас не на связи",
+  "homeFailureOfflineHint": "Проверь домашнее устройство",
+  "homeFailureNoService": "Ни одна служба знакомства не ответила",
+  "homeFailureNoPath": "Сети не дали соединиться напрямую",
+  "homeFailureNoAnswer": "По известному адресу дом не ответил",
+  "diagVerdictDnsSilent": "DNS этой сети не ответил. Подключился по адресу, который сработал в прошлый раз.",
+  "diagVerdictDnsLying": "DNS этой сети дал чужой адрес. Подключился по прошлому рабочему.",
+  "diagVerdictDnsNoSavedAddress": "DNS не ответил, а запасного адреса у меня пока нет: он появится после первого подключения. Попробуй другую сеть.",
+  "diagVerdictAddressOtherOk": "Сервер «{server}» молчит, а другие твои серверы отвечают. Похоже, его адрес закрыт или он выключен.",
+  "@diagVerdictAddressOtherOk": {
+    "placeholders": {
+      "server": {
+        "type": "String"
+      }
+    }
+  },
+  "diagVerdictPortBlocked": "Порт {port} закрыт, а порт {other} того же сервера открыт.",
+  "@diagVerdictPortBlocked": {
+    "placeholders": {
+      "port": {
+        "type": "int"
+      },
+      "other": {
+        "type": "int"
+      }
+    }
+  },
+  "diagVerdictSniBlocked": "С другим именем этого же сервера подключилось. Значит, здесь режут по имени.",
+  "diagVerdictCutAfterBytesNineLives": "{count, plural, one{Соединение оборвалось на одном месте. Попробуй ключ NineLives, если он есть.} few{Соединение {count} раза подряд обрывалось на одном месте. Попробуй ключ NineLives, если он есть.} many{Соединение {count} раз подряд обрывалось на одном месте. Попробуй ключ NineLives, если он есть.} other{Соединение {count} раза подряд обрывалось на одном месте. Попробуй ключ NineLives, если он есть.}}",
+  "@diagVerdictCutAfterBytesNineLives": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "diagVerdictUdpBlocked": "HTTP/3 не проходит, а обычное подключение к этому серверу работает. Похоже, сеть не пропускает UDP.",
+  "diagVerdictInconclusiveSteps": "Причину не нашёл. Вот что проверил: {steps}. Отправь отчёт администратору.",
+  "@diagVerdictInconclusiveSteps": {
+    "placeholders": {
+      "steps": {
+        "type": "String"
+      }
+    }
+  },
+  "diagSwitchToStandard": "Обычный способ",
+  "diagTryNineLives": "Попробовать {server}",
+  "@diagTryNineLives": {
+    "placeholders": {
+      "server": {
+        "type": "String"
+      }
+    }
+  },
+  "networksCheckConnection": "Проверить связь",
+  "networksCheckAllServers": "Проверить все мои серверы",
+  "networksDetailsServerReason": "{server}: {reason}",
+  "@networksDetailsServerReason": {
+    "placeholders": {
+      "server": {
+        "type": "String"
+      },
+      "reason": {
+        "type": "String"
+      }
+    }
+  },
+  "networksDetailsServerSni": "{server}: имя {sni}",
+  "@networksDetailsServerSni": {
+    "placeholders": {
+      "server": {
+        "type": "String"
+      },
+      "sni": {
+        "type": "String"
+      }
+    }
+  },
+  "networksReasonDnsSilent": "DNS молчит",
+  "networksReasonDnsLying": "DNS врёт",
+  "networksReasonPortBlocked": "порт закрыт",
+  "networksReasonTlsBlocked": "режут рукопожатие",
+  "networksReasonSniBlocked": "режут по имени",
+  "networksReasonCutAfterBytes": "обрыв после первых КБ",
+  "networksReasonUdpBlocked": "не проходит UDP",
+  "networksReasonAddressBlocked": "адрес молчит",
+  "networksReasonAddressFrozen": "адрес заморожен"
 }

@@ -1,6 +1,5 @@
 import 'package:flutter/material.dart';
 import 'package:trusttunnel/common/assets/asset_icons.dart';
-import 'package:trusttunnel/common/extensions/context_extensions.dart';
 import 'package:trusttunnel/widgets/buttons/custom_icon_button.dart';
 
 class CustomSnackBar extends SnackBar {
@@ -40,7 +39,8 @@ class CustomSnackBar extends SnackBar {
     ),
     child: Builder(
       builder: (context) {
-        final snackBarTheme = context.theme.snackBarTheme;
+        final theme = Theme.of(context);
+        final snackBarTheme = theme.snackBarTheme;
         final content = Padding(
           padding: EdgeInsets.only(
             left: 16,
@@ -56,7 +56,7 @@ class CustomSnackBar extends SnackBar {
           color: snackBarTheme.backgroundColor,
           elevation: snackBarTheme.elevation ?? 0,
           textStyle: snackBarTheme.contentTextStyle,
-          shadowColor: context.theme.shadowColor,
+          shadowColor: theme.shadowColor,
           child: Row(
             children: [
               Expanded(
@@ -95,33 +95,37 @@ class CustomSnackBar extends SnackBar {
   @override
   double? get elevation => 0;
 
-  ThemeData _getActionTheme(BuildContext context) => context.theme.copyWith(
-    hoverColor: Colors.transparent,
-    splashColor: Colors.transparent,
-    disabledColor: Colors.transparent,
-    focusColor: Colors.transparent,
-    highlightColor: Colors.transparent,
-    buttonTheme: context.theme.buttonTheme.copyWith(
+  ThemeData _getActionTheme(BuildContext context) {
+    final theme = Theme.of(context);
+
+    return theme.copyWith(
       hoverColor: Colors.transparent,
       splashColor: Colors.transparent,
+      disabledColor: Colors.transparent,
       focusColor: Colors.transparent,
       highlightColor: Colors.transparent,
-    ),
-    // TODO: Fix hover color
-    // Konstantin Gorynin <k.gorynin@adguard.com>, 15 October 2025
-    iconButtonTheme: const IconButtonThemeData(
-      style: ButtonStyle(
-        backgroundColor: WidgetStatePropertyAll(
-          Colors.transparent,
+      buttonTheme: theme.buttonTheme.copyWith(
+        hoverColor: Colors.transparent,
+        splashColor: Colors.transparent,
+        focusColor: Colors.transparent,
+        highlightColor: Colors.transparent,
+      ),
+      // TODO: Fix hover color
+      // Konstantin Gorynin <k.gorynin@adguard.com>, 15 October 2025
+      iconButtonTheme: const IconButtonThemeData(
+        style: ButtonStyle(
+          backgroundColor: WidgetStatePropertyAll(
+            Colors.transparent,
+          ),
         ),
       ),
-    ),
-    textButtonTheme: const TextButtonThemeData(
-      style: ButtonStyle(
-        backgroundColor: WidgetStatePropertyAll(
-          Colors.transparent,
+      textButtonTheme: const TextButtonThemeData(
+        style: ButtonStyle(
+          backgroundColor: WidgetStatePropertyAll(
+            Colors.transparent,
+          ),
         ),
       ),
-    ),
-  );
+    );
+  }
 }

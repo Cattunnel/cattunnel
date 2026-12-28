@@ -8,11 +8,13 @@ class DesktopReport {
   DesktopReport({
     Future<String?> Function()? downloads,
     String? Function()? home,
+    String? Function()? temp,
     Future<bool> Function(String)? exists,
     Future<void> Function(String, String)? write,
     Future<void> Function(String)? copy,
   }) : _downloads = downloads ?? (() async => (await getDownloadsDirectory())?.path),
        _home = home ?? (() => Platform.environment[Platform.isWindows ? 'USERPROFILE' : 'HOME']),
+       _temp = temp ?? (() => Directory.systemTemp.path),
        _exists = exists ?? ((path) => Directory(path).exists()),
        _write =
            write ??
@@ -23,24 +25,46 @@ class DesktopReport {
 
   final Future<String?> Function() _downloads;
   final String? Function() _home;
+  final String? Function() _temp;
   final Future<bool> Function(String) _exists;
   final Future<void> Function(String, String) _write;
   final Future<void> Function(String) _copy;
 
   Future<String> save(String text, {DateTime? now}) async {
-    String? directory;
+    final candidates = <String>[];
     try {
-      directory = await _downloads();
+      final downloads = await _downloads();
+      if (downloads != null && downloads.isNotEmpty) candidates.add(downloads);
     } on Object {
       // Some desktop providers do not implement Downloads.
     }
-    if (directory == null || !await _exists(directory)) directory = _home();
-    if (directory == null || !await _exists(directory)) throw StateError('No report directory');
+    final home = _home();
+    if (home != null && home.isNotEmpty) candidates.add(home);
+    final temp = _temp();
+    if (temp != null && temp.isNotEmpty) candidates.add(temp);
+
     final stamp = (now ?? DateTime.now()).toIso8601String().replaceAll(':', '-');
-    final path = '$directory${Platform.pathSeparator}cattunnel-report-$stamp.txt';
-    await _write(path, text);
+    Object? lastError;
+    String? savedPath;
+    for (final directory in candidates.toSet()) {
+      if (!await _exists(directory)) continue;
+      final path = '$directory${Platform.pathSeparator}cattunnel-report-$stamp.txt';
+      try {
+        await _write(path, text);
+        savedPath = path;
+        break;
+      } on Object catch (e) {
+        // Controlled Folder Access or permissions may block Downloads/Home;
+        // try the next writable directory before giving up.
+        lastError = e;
+      }
+    }
+    if (savedPath == null) {
+      if (lastError != null) throw lastError;
+      throw StateError('No report directory');
+    }
     await _copy(text);
-    return path;
+    return savedPath;
   }
 
   static Future<void> openFolder(String path) async {

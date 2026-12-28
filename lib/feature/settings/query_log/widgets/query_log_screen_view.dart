@@ -19,6 +19,7 @@ class _QueryLogScreenViewState extends State<QueryLogScreenView> {
   List<VpnLog> _logs = [];
 
   late final ScrollController _scrollController;
+  VoidCallback? _unsubscribeLogs;
 
   @override
   void initState() {
@@ -35,6 +36,7 @@ class _QueryLogScreenViewState extends State<QueryLogScreenView> {
   @override
   void didChangeDependencies() {
     super.didChangeDependencies();
+    _unsubscribeLogs ??= VpnScope.subscribeLogs(context);
     final logController = VpnScope.logsControllerOf(context);
 
     if (!listEquals(logController.logs, _logs)) {
@@ -60,6 +62,8 @@ class _QueryLogScreenViewState extends State<QueryLogScreenView> {
 
   @override
   void dispose() {
+    _unsubscribeLogs?.call();
+    _unsubscribeLogs = null;
     _scrollController.dispose();
     super.dispose();
   }

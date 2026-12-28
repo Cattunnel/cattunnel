@@ -12,7 +12,7 @@ Step by step, from the engine to the server. The settings of each step are in th
 ## 2. The handshake (TLS)
 
 - The connection starts with the **ClientHello**, the first packet, which carries the server name (SNI) in plain text. This is what the provider's filter reads.
-- The **TLS fingerprint** says which app this handshake looks like. The options: "like the default browser" (the default; when no browser is found, one is picked at random), "like Chrome 150", "like Chrome 156", "like Firefox", "like Safari" and "like an Android app". Do not change it needlessly: a change during a block can extend the address "freeze".
+- The **TLS fingerprint** says which app this handshake looks like. The options: "like the default browser" (the default; when no browser is found, one is picked at random), "like Chrome 157", "like Firefox 160" and "like an Android app". Do not change it needlessly: a change during a block can extend the address "freeze".
 
 ## 3. Anti-DPI
 
@@ -20,7 +20,7 @@ Step by step, from the engine to the server. The settings of each step are in th
 - **Basic**: the packet in two pieces with a pause.
 - **1, 2, 3**: ByeDPI techniques. They are an "urgent" byte the server drops, and a piece with TTL 1 that is lost on the way and then arrives again.
 - **Auto** tries the plain connection first, then techniques 1, 2, 3 in turn. A technique that worked goes first for the rest of the day; if none worked, no technique is tried for that server and network today. The techniques are not tried all at once: two per attempt, and the next attempt starts where the previous one stopped, so three handshakes with one name never go back to back. Each technique gets up to 6 seconds, with a 1.5 second pause between them.
-- **Custom string**: as in ByeDPI, parts `-s`, `-o`, `-d` with a position, for example `-o1+s -d3+s`. The syntax is in the "?" of the "Censorship bypass" section.
+- **Custom string**: as in ByeDPI, parts `-s`, `-o`, `-d`, `-r` with a position and `-t` with the TTL for the `-d` parts, for example `-o1+s -d3+s` or `-r1+s`. `-r` cuts the ClientHello into two TLS records. The syntax is in the "?" of the "Censorship bypass" section.
 
 ## 4. Networks
 
@@ -29,10 +29,12 @@ Step by step, from the engine to the server. The settings of each step are in th
 - A network is marked only if the plain connection failed and then a bypass technique worked in the same connection. A blocked server address does not mark the network. The network memory lasts until the end of the day, then the app tries the plain connection again.
 - What is remembered is in "Settings → Networks": a network can be renamed or forgotten there, and a tap shows which technique worked for each key and when. A key whose subscription asks for the bypass itself does not mark the network.
 
-## 5. Size masking
+## 5. Size masking (padding)
 
-- The first frames of a connection get random bytes added, so the sizes of the tunnel's first requests do not repeat. It is part of the HTTP/2 standard, and the server needs no setup.
-- It is turned on under "For experts" and is off by default. When it is on, 2 to 4 of the first frames of every stream are padded, and the junk in a frame takes 1 to 64 bytes. A stream gets at most 2048 bytes of junk and the whole session at most 4096. The limits can be changed in the same place.
+- To keep the lengths of the tunnel's first packets from repeating, the engine can add random bytes to them. There are three modes under "For experts" (off by default):
+  - **Off**: no padding is added.
+  - **TLS**: random bytes are added to the first encrypted TLS records after the handshake. Works for CONNECT, and for NineLives when enabled; the mode and scheme usually come from the subscription.
+  - **HTTP/2**: random bytes are added to the first frames of each HTTP/2 stream (2 to 4 frames, 1 to 64 bytes per frame, up to 2048 bytes per stream and 4096 per session). This is part of the HTTP/2 standard, and the server needs no setup.
 - **Turn off QUIC** (same place): apps inside the tunnel cannot use UDP to port 443, which is QUIC, what YouTube and Chrome run on. They fall back to plain TCP at once. It helps compare speed and see whether QUIC gets in the way. Off by default.
 - **Keepalive** (same place): an idle tunnel is sometimes closed, and a mobile network can quietly freeze a connection. Keepalive sends a signal on an idle session. Off by default; when on, the signal goes after a random number of seconds from 60 to 240.
 

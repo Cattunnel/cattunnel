@@ -24,6 +24,8 @@ CatTunnel работает не на официальном ядре [TrustTunne
 
 Порядок на Windows закреплён в `windows/build_rc1.cmd`: клонировать тег `v1.3.0-rc.1`, применить `git apply --index` все `0*.patch` из папки патчей, собрать зависимости `scripts/bootstrap_conan_deps.py`, затем `cmake` и `ninja` с целью `trusttunnel_client`.
 
+Для режима набивки записей TLS 1.3 (`pad_mode = tls`) в 1.5.10 ядро требует рецепт BoringSSL `openssl/boring-2026-05-08-pad1@adguard/oss` (патч `24_tls13_record_padding.patch`). Самого рецепта в этом репозитории нет: при сборке он экспортируется из локального форка NativeLibsCommon (`conan/recipes/boringssl`, переменная `NLC_SRC` в сборочных скриптах), а на роутерах `mipsel` используется OpenSSL 4.0.2.
+
 `build_linux.sh` делает для Linux следующее. Берёт `conan` и `cargo` из каталога сборки, клонирует `TrustTunnelClient` на тег `v1.1.7` и не применяет к нему патчи сам. Собирает зависимости через `scripts/bootstrap_conan_deps.py` без закрытого conan-репозитория AdGuard. Последним заново экспортирует NativeLibsCommon v8.1.52 (рецепт boringssl). Затем `cmake` с `clang`, `libstdc++11` и `-DDISABLE_HTTP3=OFF` и цель `trusttunnel_client`. Сборку пакета Linux принимает на вход готовый бинарник (`ENGINE_BIN`) и проверяет, что в нём есть строка `Anti-DPI mode` (`linux/packaging/build_release.sh`).
 
 Для Android нужны всё то же, что для Linux, плюс NDK 29.0.14206865, JDK 17, цели Rust для четырёх ABI Android и `cargo-ndk`. `TT_ABIS` сужает список ABI (по умолчанию `arm64-v8a`). Скрипт собирает `assembleRelease` из чистого дерева (`TT_SRC`), копирует `libtrusttunnel_android.so` и печатает следующую команду: `NATIVE_JNI=<каталог> tools/engine_patch/build.sh`. Холодная сборка одного ABI занимает около 25 минут (комментарий в скрипте).

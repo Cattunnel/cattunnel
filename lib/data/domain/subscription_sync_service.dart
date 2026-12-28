@@ -5,13 +5,14 @@ import 'dart:io';
 import 'package:dage/dage.dart';
 import 'package:flutter/foundation.dart';
 import 'package:http/http.dart' as http;
-import 'package:http/io_client.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:trusttunnel/common/utils/age_armor.dart';
 import 'package:trusttunnel/common/utils/deep_link_uri_normalizer.dart';
 import 'package:trusttunnel/common/utils/direct_request_retry.dart';
 import 'package:trusttunnel/common/utils/limited_http.dart';
+import 'package:trusttunnel/common/utils/mirror_addresses.dart';
 import 'package:trusttunnel/common/utils/routing_profile_utils.dart';
+import 'package:trusttunnel/common/utils/tunnel_http_client.dart';
 import 'package:trusttunnel/data/datasources/server_datasource.dart';
 import 'package:trusttunnel/data/datasources/subscription_datasource.dart';
 import 'package:trusttunnel/data/domain/device_identity.dart';
@@ -382,7 +383,7 @@ class SubscriptionSyncService {
   Future<SubscriptionData> exchangeCode(String code, String base) async {
     final identity = await DeviceIdentity.load();
     final uri = Uri.parse(base).replace(path: '/api/ct/exchange');
-    final client = http.Client();
+    final client = TunnelHttpRouter.createClient(addresses: _mirrorAddresses);
     try {
       final response = await client
           .post(
@@ -410,9 +411,9 @@ class SubscriptionSyncService {
       final data = jsonDecode(response.body) as Map<String, dynamic>;
       final mirrors = (data['mirrors'] as List<dynamic>? ?? []).map((m) => '$m').toList();
       final subscription = '${data['subscription'] ?? ''}';
-      final urls = mirrors.isNotEmpty ? mirrors : [subscription];
-      if (urls.isEmpty || urls.first.isEmpty) {
-        throw const SubscriptionFetchException('The server did not return a subscription');
+      final urls = filterExchangeUrls(base, mirrors, subscription);
+      if (urls.isEmpty) {
+        throw const SubscriptionFetchException('The server did not return a valid https subscription');
       }
 
       return SubscriptionData(
@@ -424,6 +425,32 @@ class SubscriptionSyncService {
     } finally {
       client.close();
     }
+  }
+
+  /// Keeps only `https://` URLs with a non-empty host from an exchange response.
+  /// Relative `subscription` paths (as emitted by the bot when `mirrors` is
+  /// empty) are resolved against an `https://` [base].
+  @visibleForTesting
+  static List<String> filterExchangeUrls(String base, List<String> mirrors, String subscription) {
+    bool isHttps(String raw) {
+      final uri = Uri.tryParse(raw);
+      return uri != null && uri.scheme == 'https' && uri.host.isNotEmpty;
+    }
+
+    final httpsMirrors = mirrors.where(isHttps).toList();
+    if (httpsMirrors.isNotEmpty) {
+      return httpsMirrors;
+    }
+    if (isHttps(subscription)) {
+      return [subscription];
+    }
+    if (subscription.startsWith('/') && !subscription.startsWith('//') && isHttps(base)) {
+      final resolved = Uri.parse(base).resolve(subscription).toString();
+      if (isHttps(resolved)) {
+        return [resolved];
+      }
+    }
+    return const [];
   }
 
   /// Заголовки запроса подписки: ключ устройства, его признаки и
@@ -463,14 +490,19 @@ class SubscriptionSyncService {
   /// on (the TSPU, a hotel Wi-Fi) can't swap the servers or read the token.
   http.Client _buildClient({required bool skipVerification}) {
     if (!skipVerification) {
-      return http.Client();
+      return TunnelHttpRouter.createClient(addresses: _mirrorAddresses);
     }
 
-    final httpClient = HttpClient()
-      ..badCertificateCallback = (certificate, host, port) => _acceptPinned(host, base64.encode(certificate.der));
-
-    return IOClient(httpClient);
+    return TunnelHttpRouter.createClient(
+      addresses: _mirrorAddresses,
+      badCertificateCallback: (certificate, host, port) => _acceptPinned(host, base64.encode(certificate.der)),
+    );
   }
+
+  MirrorAddresses? get _mirrorAddresses => switch (_pins) {
+    final preferences? => MirrorAddresses(preferences),
+    null => null,
+  };
 
   bool _acceptPinned(String host, String der) {
     final pins = _pins;

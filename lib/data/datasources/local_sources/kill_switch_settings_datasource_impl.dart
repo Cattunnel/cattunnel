@@ -12,8 +12,10 @@ class KillSwitchSettingsDataSourceImpl implements KillSwitchSettingsDataSource {
 
   // Matches the VPN backend's own default (see Configuration.killSwitchEnabled),
   // so a user who never opens this setting keeps the backend's default behavior.
+  static bool enabledIn(SharedPreferences preferences) => preferences.getBool(_enabledKey) ?? true;
+
   @override
-  Future<bool> isEnabled() async => _preferences.getBool(_enabledKey) ?? true;
+  Future<bool> isEnabled() async => enabledIn(_preferences);
 
   @override
   Future<void> setEnabled(bool enabled) => _preferences.setBool(_enabledKey, enabled);

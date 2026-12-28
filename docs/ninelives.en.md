@@ -23,7 +23,8 @@ NineLives is not compatible with XHTTP from Xray: it has its own frame layout, i
 Figure 1. A NineLives session and its continuation after a break.
 
 - One app connection does not use a `CONNECT` stream. It uses a pair of HTTP/2 requests to one path: a `GET` whose response carries data to the device, and a `POST` whose body carries data to the server. The data is split into frames with byte numbers and acknowledgements. Many sessions share one TLS connection, and the TLS connection comes from the same pool as for `CONNECT` ([anti-dpi.en.md](anti-dpi.en.md#connection-pool)).
-- **Body encryption.** If the key holds the server's public key, the client starts with a handshake: a one-time X25519 key, the server's reply with its own one-time key and an Ed25519 signature, then HKDF-SHA256 derives a separate AES-128-GCM key for each direction from the shared secret. The client checks the signature against the server's public key, so a middlebox with a forged certificate cannot read the body. A failure of the signature, the key exchange or decryption never moves the session to a plain body. Without the server key (or with the "NineLives encryption" switch off) the body is protected by TLS only.
+- **Body encryption.** If the key holds the server's public key, the client starts with a handshake: a one-time X25519 key, the server's reply with its own one-time key and an Ed25519 signature, then HKDF-SHA256 derives a separate AES-128-GCM key for each direction from the shared secret. The client checks the signature against the server's public key, so a middlebox with a forged certificate cannot read the body. A failure of the signature, the key exchange or decryption never moves the session to a plain body.
+- **Key rule (server 1.5.10).** A key on the server means encryption is mandatory: a server with `xhttp_secret_key` rejects requests without a handshake. With no key on the server, only TLS protects the body. Since 1.5.10 the app does not let you turn encryption off: whenever a key is present, it is always passed to the core.
 - **Continuation after a break.** The server gives the session a token. If the connection breaks, the client opens a new pair of requests with the same session identifier and proves it owns the token (an HMAC over a fresh server challenge). The server resends the unacknowledged data. By default a session waits for continuation for 60 seconds (the server setting `xhttp_resume_timeout`).
 - **Memory.** The server keeps NineLives buffers within a shared memory budget. If there is no room, a new session is refused with 503, and running ones are not evicted.
 
@@ -34,9 +35,9 @@ Figure 1. A NineLives session and its continuation after a break.
 | NineLives transport instead of CONNECT | `xhttp_enable` | `0x4F` |
 | Path prefix (empty means `/api/v2/`) | `xhttp_path` | `0x50` |
 | Server public key, Ed25519, base64, 44 characters | `xhttp_server_key` | `0x51` |
-| NineLives encryption (local switch) | the key is passed to the core only if the switch is on | none |
+| Body encryption | passed to the core whenever the key is present (since 1.5.10) | none |
 
-The path must start with `/`. The server key usually comes from the subscription. The encryption switch is stored on the device only: with the switch off the key stays saved, but the core does not get it. If body encryption is on in the core settings (`xhttp_body_encryption = true`), it needs a valid 32 byte server key, otherwise the core refuses the settings.
+The path must start with `/`. The server key usually comes from the subscription. Before 1.5.10 there was a local encryption switch; in 1.5.10 it became a read-only status row, and a previously saved "off" state has no effect: encryption is decided by the server. When the server has `xhttp_secret_key`, the core needs a valid 32 byte server key.
 
 ## Compatibility with other features
 
@@ -46,4 +47,4 @@ The path must start with `/`. The server key usually comes from the subscription
 
 ## Status
 
-NineLives appeared in 1.5.9 together with session continuation for up to 60 seconds. The traffic shape (frame sizes and rhythm compared with a browser) is still being refined, so the protocol may change in later versions.
+NineLives appeared in 1.5.9 together with session continuation for up to 60 seconds. In 1.5.10 a server with a key requires encryption, and the app gained a "Protocols" help page. The traffic shape (frame sizes and rhythm compared with a browser) is still being refined, so the protocol may change in later versions.

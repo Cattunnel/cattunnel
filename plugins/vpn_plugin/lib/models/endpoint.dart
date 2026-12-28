@@ -1,4 +1,7 @@
 import 'package:flutter/foundation.dart';
+import 'package:vpn_plugin/domain/cattail_settings.dart';
+import 'package:vpn_plugin/domain/xmux_settings.dart';
+import 'package:vpn_plugin/models/p2p_settings.dart';
 import 'package:vpn_plugin/models/upstream_protocol.dart';
 
 /// {@template endpoint}
@@ -181,6 +184,18 @@ final class Endpoint {
   /// be the endpoint. Not a secret. Empty - no check (behaviour before 1.5.9).
   final String xhttpServerKey;
 
+  /// CatTunnel: NineLives/XHTTP uplink PAD (0x06) frame count (0..64; 0 disables PAD).
+  final int xhttpPadFrames;
+
+  /// CatTunnel: NineLives/XHTTP uplink PAD min random payload bytes (0..1024).
+  final int xhttpPadMinBytes;
+
+  /// CatTunnel: NineLives/XHTTP uplink PAD max random payload bytes (0..1024).
+  final int xhttpPadMaxBytes;
+
+  /// CatTunnel: NineLives/XHTTP uplink PAD total payload byte budget per session (0..65536).
+  final int xhttpPadBudget;
+
   /// CatTunnel: engine `sni_pool` (own build) - ready SNI names of the
   /// server without its main one, so the parallel TLS sessions of a pool do
   /// not all present the same name (subscription tag 0x52). Empty - the
@@ -211,6 +226,12 @@ final class Endpoint {
   /// CatTail padding scheme of the first records (tag 0x59); empty - the engine default.
   final String cattailPattern;
 
+  /// CatTail max burst bytes per TLS record (512..16384, default 16384).
+  final int cattailMaxBurstBytes;
+
+  /// Configurable upload frame caps (0x5E-0x5F) and CONNECT/XHTTP XMUX policy (0x60-0x71).
+  final TransportTuning tuning;
+
   /// The engine's own default for `h2_padding_frames_min`.
   static const h2PaddingFramesMinDefault = 2;
 
@@ -228,6 +249,12 @@ final class Endpoint {
 
   /// The engine's own default for `xhttp_path`.
   static const xhttpPathDefault = '/api/v2/';
+
+  /// Single defaults for NineLives/XHTTP uplink PAD (0x06), matching engine and server.
+  static const xhttpPadFramesDefault = 0;
+  static const xhttpPadMinBytesDefault = 16;
+  static const xhttpPadMaxBytesDefault = 128;
+  static const xhttpPadBudgetDefault = 4096;
 
   /// The keepalive signals the engine knows.
   static const keepaliveSignals = ['check', 'ping'];
@@ -259,6 +286,14 @@ final class Endpoint {
 
   final String customSni;
 
+  /// "IP:port" where this server was last reached with the right certificate,
+  /// or ''. The engine tries it once when the name leads nowhere or to a wrong
+  /// certificate.
+  final String lastKnownAddress;
+
+  /// A home server, reached directly; null for an ordinary server.
+  final P2pSettings? p2p;
+
   /// {@macro endpoint}
   ///
   /// Defaults are intentionally permissive:
@@ -273,6 +308,8 @@ final class Endpoint {
   /// session.
   const Endpoint({
     this.addresses = const [],
+    this.lastKnownAddress = '',
+    this.p2p,
     this.dnsUpStreams = const [],
     this.exclusions = const [],
     this.clientRandom = '',
@@ -297,6 +334,10 @@ final class Endpoint {
     this.xhttpEnabled = false,
     this.xhttpPath = '',
     this.xhttpServerKey = '',
+    this.xhttpPadFrames = xhttpPadFramesDefault,
+    this.xhttpPadMinBytes = xhttpPadMinBytesDefault,
+    this.xhttpPadMaxBytes = xhttpPadMaxBytesDefault,
+    this.xhttpPadBudget = xhttpPadBudgetDefault,
     this.sniPool = const [],
     this.rotationAddresses = const [],
     this.rotationEnabled = false,
@@ -306,6 +347,8 @@ final class Endpoint {
     this.cattailPorts = '',
     this.cattailKey = '',
     this.cattailPattern = '',
+    this.cattailMaxBurstBytes = CattailSettings.defaultMaxBurstBytes,
+    this.tuning = const TransportTuning(),
     this.blockQuic = false,
     this.ruExit = false,
     this.skipVerification = false,
@@ -319,7 +362,7 @@ final class Endpoint {
 
   @override
   String toString() =>
-      'Endpoint(name: $name, addresses: $addresses, dnsUpStreams: $dnsUpStreams, exclusions: $exclusions, hostName: $hostName, username: $username, password: $password, clientRandom: $clientRandom, certificate: $certificate, upStreamProtocol: $upStreamProtocol, upStreamFallbackProtocol: $upStreamFallbackProtocol, antiDpi: $antiDpi, antiDpiMode: $antiDpiMode, tlsProfile: $tlsProfile, clientRandomAuthKey: ${clientRandomAuthKey.isEmpty ? '' : '***'}, antiDpiDesync: $antiDpiDesync, h2PaddingFrames: $h2PaddingFrames, h2PaddingFramesMin: $h2PaddingFramesMin, h2PaddingPerStream: $h2PaddingPerStream, h2PaddingMinBytes: $h2PaddingMinBytes, h2PaddingMaxBytes: $h2PaddingMaxBytes, h2PaddingStreamBytes: $h2PaddingStreamBytes, h2PaddingSessionBytes: $h2PaddingSessionBytes, keepaliveIntervalSecs: $keepaliveIntervalSecs, keepaliveSignal: $keepaliveSignal, sessionLifetimeSecs: $sessionLifetimeSecs, xhttpEnabled: $xhttpEnabled, xhttpPath: $xhttpPath, xhttpServerKey: $xhttpServerKey, sniPool: $sniPool, rotationAddresses: $rotationAddresses, rotationEnabled: $rotationEnabled, rotationMinSecs: $rotationMinSecs, rotationMaxSecs: $rotationMaxSecs, cattailEnabled: $cattailEnabled, cattailPorts: $cattailPorts, cattailKey: ${cattailKey.isEmpty ? '' : '***'}, cattailPattern: $cattailPattern, blockQuic: $blockQuic, ruExit: $ruExit, hasIpv6: $hasIpv6, skipVerification: $skipVerification)';
+      'Endpoint(name: $name, addresses: $addresses, lastKnownAddress: $lastKnownAddress, dnsUpStreams: $dnsUpStreams, exclusions: $exclusions, hostName: $hostName, username: $username, password: $password, clientRandom: $clientRandom, certificate: $certificate, upStreamProtocol: $upStreamProtocol, upStreamFallbackProtocol: $upStreamFallbackProtocol, antiDpi: $antiDpi, antiDpiMode: $antiDpiMode, tlsProfile: $tlsProfile, clientRandomAuthKey: ${clientRandomAuthKey.isEmpty ? '' : '***'}, antiDpiDesync: $antiDpiDesync, h2PaddingFrames: $h2PaddingFrames, h2PaddingFramesMin: $h2PaddingFramesMin, h2PaddingPerStream: $h2PaddingPerStream, h2PaddingMinBytes: $h2PaddingMinBytes, h2PaddingMaxBytes: $h2PaddingMaxBytes, h2PaddingStreamBytes: $h2PaddingStreamBytes, h2PaddingSessionBytes: $h2PaddingSessionBytes, keepaliveIntervalSecs: $keepaliveIntervalSecs, keepaliveSignal: $keepaliveSignal, sessionLifetimeSecs: $sessionLifetimeSecs, xhttpEnabled: $xhttpEnabled, xhttpPath: $xhttpPath, xhttpServerKey: $xhttpServerKey, sniPool: $sniPool, rotationAddresses: $rotationAddresses, rotationEnabled: $rotationEnabled, rotationMinSecs: $rotationMinSecs, rotationMaxSecs: $rotationMaxSecs, cattailEnabled: $cattailEnabled, cattailPorts: $cattailPorts, cattailKey: ${cattailKey.isEmpty ? '' : '***'}, cattailPattern: $cattailPattern, cattailMaxBurstBytes: $cattailMaxBurstBytes, blockQuic: $blockQuic, ruExit: $ruExit, hasIpv6: $hasIpv6, skipVerification: $skipVerification, p2p: $p2p)';
 
   @override
   bool operator ==(covariant Endpoint other) {
@@ -329,6 +372,7 @@ final class Endpoint {
         listEquals(other.dnsUpStreams, dnsUpStreams) &&
         listEquals(other.exclusions, exclusions) &&
         other.name == name &&
+        other.lastKnownAddress == lastKnownAddress &&
         other.hostName == hostName &&
         other.username == username &&
         other.password == password &&
@@ -354,6 +398,10 @@ final class Endpoint {
         other.xhttpEnabled == xhttpEnabled &&
         other.xhttpPath == xhttpPath &&
         other.xhttpServerKey == xhttpServerKey &&
+        other.xhttpPadFrames == xhttpPadFrames &&
+        other.xhttpPadMinBytes == xhttpPadMinBytes &&
+        other.xhttpPadMaxBytes == xhttpPadMaxBytes &&
+        other.xhttpPadBudget == xhttpPadBudget &&
         listEquals(other.sniPool, sniPool) &&
         listEquals(other.rotationAddresses, rotationAddresses) &&
         other.rotationEnabled == rotationEnabled &&
@@ -363,16 +411,20 @@ final class Endpoint {
         other.cattailPorts == cattailPorts &&
         other.cattailKey == cattailKey &&
         other.cattailPattern == cattailPattern &&
+        other.cattailMaxBurstBytes == cattailMaxBurstBytes &&
+        other.tuning == tuning &&
         other.blockQuic == blockQuic &&
         other.ruExit == ruExit &&
         other.hasIpv6 == hasIpv6 &&
-        other.skipVerification == skipVerification;
+        other.skipVerification == skipVerification &&
+        other.p2p == p2p;
   }
 
   @override
   int get hashCode => Object.hashAll([
     name,
     addresses,
+    lastKnownAddress,
     dnsUpStreams,
     exclusions,
     hostName,
@@ -400,6 +452,10 @@ final class Endpoint {
     xhttpEnabled,
     xhttpPath,
     xhttpServerKey,
+    xhttpPadFrames,
+    xhttpPadMinBytes,
+    xhttpPadMaxBytes,
+    xhttpPadBudget,
     sniPool,
     Object.hashAll(rotationAddresses),
     rotationEnabled,
@@ -409,9 +465,12 @@ final class Endpoint {
     cattailPorts,
     cattailKey,
     cattailPattern,
+    cattailMaxBurstBytes,
+    tuning,
     blockQuic,
     ruExit,
     hasIpv6,
     skipVerification,
+    p2p,
   ]);
 }

@@ -1,0 +1,9 @@
+-- Where a server given by name was last reached with the right certificate.
+-- The engine tries it once when DNS is silent or leads to a wrong certificate.
+-- host is the name it belongs to: a key with another name does not get it.
+CREATE TABLE IF NOT EXISTS server_address(
+  server_id INTEGER PRIMARY KEY NOT NULL,
+  host TEXT NOT NULL,
+  ip TEXT NOT NULL,
+  seen_at TEXT NOT NULL
+) AS ServerAddressRow;

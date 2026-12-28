@@ -2,6 +2,7 @@ import 'dart:async';
 
 import 'package:adguard_logger/adguard_logger.dart';
 import 'package:flutter/foundation.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 import 'package:trusttunnel/common/extensions/model_extensions.dart';
 import 'package:trusttunnel/common/logging/extensions/vpn_logger_extension.dart';
 import 'package:trusttunnel/common/utils/upstream_protocol_encoder.dart';
@@ -13,18 +14,21 @@ import 'package:trusttunnel/data/datasources/mtu_settings_datasource.dart';
 import 'package:trusttunnel/data/datasources/native_sources/endpoint_ca_resolver.dart';
 import 'package:trusttunnel/data/datasources/ru_services_settings_datasource.dart';
 import 'package:trusttunnel/data/datasources/vpn_datasource.dart';
+import 'package:trusttunnel/data/domain/chain_config_builder.dart';
+import 'package:trusttunnel/data/domain/post_quantum_preferences.dart';
+import 'package:trusttunnel/data/domain/tls_profile_auto.dart';
+import 'package:trusttunnel/data/domain/vpn_log_converter.dart';
 import 'package:trusttunnel/data/model/routing_mode.dart';
 import 'package:trusttunnel/data/model/routing_profile_data.dart';
+import 'package:trusttunnel/data/model/server.dart';
 import 'package:trusttunnel/data/model/server_data.dart';
 import 'package:trusttunnel/data/model/vpn_configuration_log_level.dart';
 import 'package:trusttunnel/data/model/vpn_log.dart';
 import 'package:trusttunnel/data/model/vpn_logging_payload.dart';
 import 'package:trusttunnel/data/model/vpn_state.dart';
 import 'package:trusttunnel/data/ru_lists/ru_lists_service.dart';
-import 'package:trusttunnel/feature/settings/app_split/domain/auto_bypass_apps.dart';
-import 'package:trusttunnel/feature/settings/app_split/domain/installed_apps_platform.dart';
-import 'package:trusttunnel/feature/vpn/domain/services/vpn_log_converter.dart';
-import 'package:trusttunnel/feature/vpn/domain/tls_profile_auto.dart';
+import 'package:vpn_plugin/domain/xmux_settings.dart';
+import 'package:vpn_plugin/models/chain_hop_event.dart';
 import 'package:vpn_plugin/models/configuration.dart';
 import 'package:vpn_plugin/models/configuration_log_level.dart';
 import 'package:vpn_plugin/models/connect_failure.dart';
@@ -33,8 +37,13 @@ import 'package:vpn_plugin/models/net_diagnostic.dart';
 import 'package:vpn_plugin/models/query_log_row.dart';
 import 'package:vpn_plugin/models/socks.dart';
 import 'package:vpn_plugin/models/tun.dart';
+import 'package:vpn_plugin/models/vpn_mode.dart';
 import 'package:vpn_plugin/platform_api.g.dart' as p;
 import 'package:vpn_plugin/vpn_plugin.dart';
+
+typedef AutoBypassAppsSnapshot = ({Set<String> ru, Set<String> other});
+typedef AutoBypassAppsResolver = Future<AutoBypassAppsSnapshot> Function(RuListsService ruLists);
+typedef AndroidSdkIntReader = Future<int> Function();
 
 /// {@template vpn_data_source_impl}
 /// Platform-backed implementation of [VpnDataSource].
@@ -56,6 +65,9 @@ class VpnDataSourceImpl implements VpnDataSource {
   final AppSplitSettingsDataSource _appSplitSettingsDataSource;
   final RuListsService _ruListsService;
   final EndpointCaResolver _endpointCaResolver;
+  final SharedPreferences? _preferences;
+  final AutoBypassAppsResolver _resolveAutoBypassApps;
+  final AndroidSdkIntReader _readAndroidSdkInt;
 
   /// {@macro vpn_data_source_impl}
   VpnDataSourceImpl({
@@ -66,13 +78,19 @@ class VpnDataSourceImpl implements VpnDataSource {
     required AppSplitSettingsDataSource appSplitSettingsDataSource,
     required RuListsService ruListsService,
     required EndpointCaResolver endpointCaResolver,
+    SharedPreferences? preferences,
+    AutoBypassAppsResolver? resolveAutoBypassApps,
+    AndroidSdkIntReader? readAndroidSdkInt,
   }) : _platformApi = vpnPlugin,
        _killSwitchSettingsDataSource = killSwitchSettingsDataSource,
        _mtuSettingsDataSource = mtuSettingsDataSource,
        _ruServicesSettingsDataSource = ruServicesSettingsDataSource,
        _appSplitSettingsDataSource = appSplitSettingsDataSource,
        _ruListsService = ruListsService,
-       _endpointCaResolver = endpointCaResolver {
+       _endpointCaResolver = endpointCaResolver,
+       _preferences = preferences,
+       _resolveAutoBypassApps = resolveAutoBypassApps ?? _emptyAutoBypassApps,
+       _readAndroidSdkInt = readAndroidSdkInt ?? _unknownAndroidSdkInt {
     final platformStates = _platformApi.states;
     final platformQueryLog = _platformApi.queryLog;
 
@@ -104,6 +122,11 @@ class VpnDataSourceImpl implements VpnDataSource {
   late final Stream<VpnState> _vpnState;
   late final Stream<VpnLog> _vpnLogs;
 
+  static Future<AutoBypassAppsSnapshot> _emptyAutoBypassApps(RuListsService _) async =>
+      (ru: const <String>{}, other: const <String>{});
+
+  static Future<int> _unknownAndroidSdkInt() async => 0;
+
   /// {@macro vpn_data_source_state_stream}
   ///
   /// Platform states are converted to [VpnState]. When the underlying platform
@@ -127,6 +150,18 @@ class VpnDataSourceImpl implements VpnDataSource {
   @override
   Stream<int> get tunnelPings => _platformApi.tunnelPings;
 
+  @override
+  Stream<String> get endpointAddresses => _platformApi.endpointAddresses;
+
+  @override
+  Stream<String> get p2pAddresses => _platformApi.p2pAddresses;
+
+  @override
+  Stream<ChainHopState> get hopStates => _platformApi.hopStates;
+
+  @override
+  Stream<ChainHopFailure> get hopFailures => _platformApi.hopFailures;
+
   /// {@macro vpn_data_source_start}
   ///
   /// This implementation:
@@ -136,86 +171,67 @@ class VpnDataSourceImpl implements VpnDataSource {
   @override
   Future<void> start({
     required ServerData server,
+    String lastKnownAddress = '',
+    required RoutingProfileData routingProfile,
+    required List<String> excludedRoutes,
+    required VpnConfigurationLogLevel logLevel,
+  }) => _runConfigurationCommand(
+    commandName: 'start',
+    server: server,
+    lastKnownAddress: lastKnownAddress,
+    routingProfile: routingProfile,
+    excludedRoutes: excludedRoutes,
+    logLevel: logLevel,
+    invoke: (configuration) => _platformApi.start(configuration: configuration),
+  );
+
+  @override
+  Future<void> startChain({
+    required ServerData firstServer,
+    String firstLastKnownAddress = '',
+    List<String> firstHopAddresses = const [],
+    required ServerData server,
+    String lastKnownAddress = '',
+    bool secondHopPadOff = false,
     required RoutingProfileData routingProfile,
     required List<String> excludedRoutes,
     required VpnConfigurationLogLevel logLevel,
   }) async {
-    final prep = await _prepare(server, routingProfile, excludedRoutes);
-    final exclusions = prep.exclusions;
-    final allExcludedRoutes = prep.excludedRoutes;
-    final appSplit = prep.appSplit;
-    final killSwitchEnabled = await _killSwitchSettingsDataSource.isEnabled();
-    final mtuSize = await _mtuSettingsDataSource.getValue();
-    final certificate = await _endpointCaResolver.certificateFor(server);
-
-    final endPoint = Endpoint(
-      name: server.name,
-      hostName: server.domain,
-      hasIpv6: server.ipv6,
-      antiDpi: server.antiDpi,
-      antiDpiMode: server.engineAntiDpiMode,
-      tlsProfile: await TlsProfileAuto.resolve(server.tlsProfile),
-      clientRandomAuthKey: server.tlsAuthKey,
-      antiDpiDesync: server.engineAntiDpiDesync,
-      h2PaddingFrames: server.h2PaddingFrames,
-      h2PaddingFramesMin: server.h2PaddingFramesMin,
-      h2PaddingPerStream: server.h2PaddingPerStream,
-      h2PaddingMinBytes: server.h2PaddingMinBytes,
-      h2PaddingMaxBytes: server.h2PaddingMaxBytes,
-      h2PaddingStreamBytes: server.h2PaddingStreamBytes,
-      h2PaddingSessionBytes: server.h2PaddingSessionBytes,
-      keepaliveIntervalSecs: server.keepaliveIntervalSecs,
-      keepaliveSignal: server.keepaliveSignal,
-      sessionLifetimeSecs: server.sessionLifetimeSecs,
-      xhttpEnabled: server.xhttpEnabled,
-      xhttpPath: server.xhttpPath,
-      xhttpServerKey: server.engineXhttpServerKey,
-      sniPool: server.sniPool,
-      rotationAddresses: server.rotationAddresses,
-      rotationEnabled: server.rotationEnabled,
-      rotationMinSecs: server.rotationMinSecs,
-      rotationMaxSecs: server.rotationMaxSecs,
-      cattailEnabled: server.cattailEnabled,
-      cattailPorts: server.cattailPorts,
-      cattailKey: server.cattailKey,
-      cattailPattern: server.cattailPattern,
-      blockQuic: server.blockQuic,
-      certificate: certificate,
-      // Ignore legacy fixed prefixes stored before 1.5.9.
-      // ignore: avoid_redundant_argument_values
-      clientRandom: '',
-      customSni: server.customSni ?? '',
-      username: server.username,
-      password: server.password,
-      addresses: [
-        server.ipAddress,
-      ],
-      exclusions: exclusions,
-      dnsUpStreams: server.dnsServers,
-      upStreamProtocol: UpStreamProtocolEncoder().convert(
-        server.vpnProtocol,
-      ),
+    final firstConfiguration = await _buildFirstHopConfiguration(
+      server: firstServer,
+      lastKnownAddress: firstLastKnownAddress,
+      logLevel: logLevel,
+    );
+    final effectiveSecond = secondHopPadOff
+        ? server.copyWith(
+            h2PaddingFrames: 0,
+            xhttpPadFrames: 0,
+            transportTuning: server.effectiveTransportTuning.copyWith(
+              padMode: PadMode.off,
+              padScheme: '',
+              xhttpTlsPad: false,
+            ),
+          )
+        : server;
+    final configuration = await _buildConfiguration(
+      server: effectiveSecond,
+      lastKnownAddress: lastKnownAddress,
+      routingProfile: routingProfile,
+      excludedRoutes: excludedRoutes,
+      logLevel: logLevel,
+      forceKillSwitch: true,
+      disableAntiDpi: true,
     );
 
-    Future<void> command() => _platformApi.start(
-      configuration: Configuration(
-        logLevel: _convertLogLevel(logLevel),
-        vpnMode: VpnModeEncoder().convert(prep.mode),
-        endpoint: endPoint,
-        tun: Tun(
-          excludedRoutes: allExcludedRoutes,
-          mtuSize: mtuSize,
-          excludedApps: appSplit.excluded,
-          includedApps: appSplit.included,
-        ),
-        socks: const Socks(),
-        killSwitchEnabled: killSwitchEnabled,
-      ),
+    Future<void> command() => _platformApi.startChain(
+      firstConfiguration: firstConfiguration,
+      configuration: configuration,
+      firstHopAddresses: firstHopAddresses,
     );
 
     if (_loggingVpnObserver != null) {
       await _loggingVpnObserver.runCommand(
-        'start',
+        'startChain',
         command,
         payloadBuilder: () => VpnLoggingPayload.fromModels(
           server: server,
@@ -249,88 +265,45 @@ class VpnDataSourceImpl implements VpnDataSource {
   }
 
   @override
+  Future<p.AppProxyInfo?> getAppProxyInfo() => _platformApi.getAppProxyInfo();
+
+  @override
   Future<void> updateConfiguration({
     required ServerData server,
     required RoutingProfileData routingProfile,
     required List<String> excludedRoutes,
     required VpnConfigurationLogLevel logLevel,
+  }) => _runConfigurationCommand(
+    commandName: 'updateConfiguration',
+    server: server,
+    routingProfile: routingProfile,
+    excludedRoutes: excludedRoutes,
+    logLevel: logLevel,
+    invoke: (configuration) => _platformApi.updateConfiguration(configuration: configuration),
+  );
+
+  Future<void> _runConfigurationCommand({
+    required String commandName,
+    required ServerData server,
+    String lastKnownAddress = '',
+    required RoutingProfileData routingProfile,
+    required List<String> excludedRoutes,
+    required VpnConfigurationLogLevel logLevel,
+    required Future<void> Function(Configuration configuration) invoke,
   }) async {
-    final prep = await _prepare(server, routingProfile, excludedRoutes);
-    final exclusions = prep.exclusions;
-    final allExcludedRoutes = prep.excludedRoutes;
-    final appSplit = prep.appSplit;
-    final killSwitchEnabled = await _killSwitchSettingsDataSource.isEnabled();
-    final mtuSize = await _mtuSettingsDataSource.getValue();
-    final certificate = await _endpointCaResolver.certificateFor(server);
-
-    final endPoint = Endpoint(
-      name: server.name,
-      hostName: server.domain,
-      hasIpv6: server.ipv6,
-      antiDpi: server.antiDpi,
-      antiDpiMode: server.engineAntiDpiMode,
-      tlsProfile: await TlsProfileAuto.resolve(server.tlsProfile),
-      clientRandomAuthKey: server.tlsAuthKey,
-      antiDpiDesync: server.engineAntiDpiDesync,
-      h2PaddingFrames: server.h2PaddingFrames,
-      h2PaddingFramesMin: server.h2PaddingFramesMin,
-      h2PaddingPerStream: server.h2PaddingPerStream,
-      h2PaddingMinBytes: server.h2PaddingMinBytes,
-      h2PaddingMaxBytes: server.h2PaddingMaxBytes,
-      h2PaddingStreamBytes: server.h2PaddingStreamBytes,
-      h2PaddingSessionBytes: server.h2PaddingSessionBytes,
-      keepaliveIntervalSecs: server.keepaliveIntervalSecs,
-      keepaliveSignal: server.keepaliveSignal,
-      sessionLifetimeSecs: server.sessionLifetimeSecs,
-      xhttpEnabled: server.xhttpEnabled,
-      xhttpPath: server.xhttpPath,
-      xhttpServerKey: server.engineXhttpServerKey,
-      sniPool: server.sniPool,
-      rotationAddresses: server.rotationAddresses,
-      rotationEnabled: server.rotationEnabled,
-      rotationMinSecs: server.rotationMinSecs,
-      rotationMaxSecs: server.rotationMaxSecs,
-      cattailEnabled: server.cattailEnabled,
-      cattailPorts: server.cattailPorts,
-      cattailKey: server.cattailKey,
-      cattailPattern: server.cattailPattern,
-      blockQuic: server.blockQuic,
-      username: server.username,
-      password: server.password,
-      addresses: [
-        server.ipAddress,
-      ],
-      exclusions: exclusions,
-      dnsUpStreams: server.dnsServers,
-      upStreamProtocol: UpStreamProtocolEncoder().convert(
-        server.vpnProtocol,
-      ),
-      customSni: server.customSni ?? '',
-      certificate: certificate,
-      // Ignore legacy fixed prefixes stored before 1.5.9.
-      // ignore: avoid_redundant_argument_values
-      clientRandom: '',
+    final configuration = await _buildConfiguration(
+      server: server,
+      lastKnownAddress: lastKnownAddress,
+      routingProfile: routingProfile,
+      excludedRoutes: excludedRoutes,
+      logLevel: logLevel,
     );
 
-    Future<void> command() => _platformApi.updateConfiguration(
-      configuration: Configuration(
-        logLevel: _convertLogLevel(logLevel),
-        vpnMode: VpnModeEncoder().convert(prep.mode),
-        endpoint: endPoint,
-        tun: Tun(
-          excludedRoutes: allExcludedRoutes,
-          mtuSize: mtuSize,
-          excludedApps: appSplit.excluded,
-          includedApps: appSplit.included,
-        ),
-        socks: const Socks(),
-        killSwitchEnabled: killSwitchEnabled,
-      ),
-    );
+    Future<void> command() => invoke(configuration);
 
     if (_loggingVpnObserver != null) {
       await _loggingVpnObserver.runCommand(
-        'updateConfiguration',
+        commandName,
         command,
         payloadBuilder: () => VpnLoggingPayload.fromModels(
           server: server,
@@ -343,6 +316,206 @@ class VpnDataSourceImpl implements VpnDataSource {
     }
 
     await command();
+  }
+
+  /// Builds a single-hop engine [Configuration] for [server].
+  Future<Configuration> buildConfiguration({
+    required ServerData server,
+    String lastKnownAddress = '',
+    bool p2pRetry = false,
+    required RoutingProfileData routingProfile,
+    required List<String> excludedRoutes,
+    required VpnConfigurationLogLevel logLevel,
+  }) => _buildConfiguration(
+    server: server,
+    lastKnownAddress: lastKnownAddress,
+    p2pRetry: p2pRetry,
+    routingProfile: routingProfile,
+    excludedRoutes: excludedRoutes,
+    logLevel: logLevel,
+  );
+
+  /// Builds the pair of engine configurations for a 2-hop chain.
+  ///
+  /// Routing profile, exclusions, and per-app split are applied only to
+  /// [secondServer]; kill switch is forced on for both hops.
+  Future<ChainConfigs> buildChainConfigurations({
+    required Server firstServer,
+    required Server secondServer,
+    required bool secondHopPadOff,
+    required RoutingProfileData routingProfile,
+    required List<String> excludedRoutes,
+    required VpnConfigurationLogLevel logLevel,
+    String firstLastKnownAddress = '',
+    String secondLastKnownAddress = '',
+    Iterable<String> firstExtraResolvedIps = const [],
+    bool firstHopIsRetry = false,
+    int? socksPort,
+  }) async {
+    final firstEndpoint = await _buildEndpoint(
+      server: firstServer.serverData,
+      lastKnownAddress: firstLastKnownAddress,
+      p2pRetry: firstHopIsRetry,
+      exclusions: const [],
+      disableAntiDpi: false,
+    );
+    final prep = await _prepare(secondServer.serverData, routingProfile, excludedRoutes);
+    final mtuSize = await _mtuSettingsDataSource.getValue();
+    final secondEndpoint = await _buildEndpoint(
+      server: secondServer.serverData,
+      lastKnownAddress: secondLastKnownAddress,
+      p2pRetry: false,
+      exclusions: prep.exclusions,
+      disableAntiDpi: true,
+    );
+
+    return ChainConfigBuilder.build(
+      firstServer: firstServer,
+      secondServer: secondServer,
+      firstEndpoint: firstEndpoint,
+      secondEndpoint: secondEndpoint,
+      secondVpnMode: VpnModeEncoder().convert(prep.mode),
+      secondTun: Tun(
+        excludedRoutes: prep.excludedRoutes,
+        mtuSize: mtuSize,
+        excludedApps: prep.appSplit.excluded,
+        includedApps: prep.appSplit.included,
+      ),
+      secondHopPadOff: secondHopPadOff,
+      logLevel: _convertLogLevel(logLevel),
+      postQuantumGroupEnabled: _preferences == null || PostQuantumPreferences.enabled(_preferences),
+      firstLastKnownAddress: firstLastKnownAddress,
+      firstExtraResolvedIps: firstExtraResolvedIps,
+      firstHopIsRetry: firstHopIsRetry,
+      socksPort: socksPort,
+    );
+  }
+
+  Future<Configuration> _buildFirstHopConfiguration({
+    required ServerData server,
+    required String lastKnownAddress,
+    required VpnConfigurationLogLevel logLevel,
+    bool p2pRetry = false,
+  }) async {
+    final endPoint = await _buildEndpoint(
+      server: server,
+      lastKnownAddress: lastKnownAddress,
+      p2pRetry: p2pRetry,
+      exclusions: const [],
+      disableAntiDpi: false,
+    );
+
+    return Configuration(
+      logLevel: _convertLogLevel(logLevel),
+      vpnMode: VpnMode.general,
+      endpoint: endPoint,
+      tun: const Tun(),
+      socks: const Socks(),
+      postQuantumGroupEnabled: _preferences == null || PostQuantumPreferences.enabled(_preferences),
+    );
+  }
+
+  Future<Configuration> _buildConfiguration({
+    required ServerData server,
+    required String lastKnownAddress,
+    bool p2pRetry = false,
+    required RoutingProfileData routingProfile,
+    required List<String> excludedRoutes,
+    required VpnConfigurationLogLevel logLevel,
+    bool forceKillSwitch = false,
+    bool disableAntiDpi = false,
+  }) async {
+    final prep = await _prepare(server, routingProfile, excludedRoutes);
+    final killSwitchEnabled = forceKillSwitch || await _killSwitchSettingsDataSource.isEnabled();
+    final mtuSize = await _mtuSettingsDataSource.getValue();
+    final endPoint = await _buildEndpoint(
+      server: server,
+      lastKnownAddress: lastKnownAddress,
+      p2pRetry: p2pRetry,
+      exclusions: prep.exclusions,
+      disableAntiDpi: disableAntiDpi,
+    );
+
+    return Configuration(
+      logLevel: _convertLogLevel(logLevel),
+      vpnMode: VpnModeEncoder().convert(prep.mode),
+      endpoint: endPoint,
+      tun: Tun(
+        excludedRoutes: prep.excludedRoutes,
+        mtuSize: mtuSize,
+        excludedApps: prep.appSplit.excluded,
+        includedApps: prep.appSplit.included,
+      ),
+      socks: const Socks(),
+      killSwitchEnabled: killSwitchEnabled,
+      postQuantumGroupEnabled: _preferences == null || PostQuantumPreferences.enabled(_preferences),
+    );
+  }
+
+  Future<Endpoint> _buildEndpoint({
+    required ServerData server,
+    required String lastKnownAddress,
+    required bool p2pRetry,
+    required List<String> exclusions,
+    required bool disableAntiDpi,
+  }) async {
+    final certificate = await _endpointCaResolver.certificateFor(server);
+    final isP2p = server.isP2p;
+    final noAntiDpi = isP2p || disableAntiDpi;
+
+    return Endpoint(
+      name: server.name,
+      hostName: server.domain,
+      hasIpv6: server.ipv6,
+      antiDpi: !noAntiDpi && server.antiDpi,
+      antiDpiMode: noAntiDpi ? 0 : server.engineAntiDpiMode,
+      tlsProfile: await TlsProfileAuto.resolve(server.tlsProfile),
+      clientRandomAuthKey: server.tlsAuthKey,
+      antiDpiDesync: noAntiDpi ? '' : server.engineAntiDpiDesync,
+      h2PaddingFrames: server.h2PaddingFrames,
+      h2PaddingFramesMin: server.h2PaddingFramesMin,
+      h2PaddingPerStream: server.h2PaddingPerStream,
+      h2PaddingMinBytes: server.h2PaddingMinBytes,
+      h2PaddingMaxBytes: server.h2PaddingMaxBytes,
+      h2PaddingStreamBytes: server.h2PaddingStreamBytes,
+      h2PaddingSessionBytes: server.h2PaddingSessionBytes,
+      keepaliveIntervalSecs: server.keepaliveIntervalSecs,
+      keepaliveSignal: server.keepaliveSignal,
+      sessionLifetimeSecs: server.sessionLifetimeSecs,
+      xhttpEnabled: isP2p ? false : server.xhttpEnabled,
+      xhttpPath: server.xhttpPath,
+      xhttpServerKey: isP2p ? '' : server.engineXhttpServerKey,
+      xhttpPadFrames: server.xhttpPadFrames,
+      xhttpPadMinBytes: server.xhttpPadMinBytes,
+      xhttpPadMaxBytes: server.xhttpPadMaxBytes,
+      xhttpPadBudget: server.xhttpPadBudget,
+      tuning: server.effectiveTransportTuning,
+      sniPool: server.sniPool,
+      rotationAddresses: isP2p ? const [] : server.rotationAddresses,
+      rotationEnabled: isP2p ? false : server.rotationEnabled,
+      rotationMinSecs: server.rotationMinSecs,
+      rotationMaxSecs: server.rotationMaxSecs,
+      cattailEnabled: isP2p ? false : server.cattailEnabled,
+      cattailPorts: server.cattailPorts,
+      cattailKey: server.cattailKey,
+      cattailPattern: server.cattailPattern,
+      blockQuic: server.blockQuic,
+      certificate: certificate,
+      // Ignore legacy fixed prefixes stored before 1.5.9.
+      // ignore: avoid_redundant_argument_values
+      clientRandom: '',
+      customSni: server.customSni ?? '',
+      username: server.username,
+      password: server.password,
+      addresses: server.ipAddress.isEmpty ? const [] : [server.ipAddress],
+      lastKnownAddress: isP2p ? '' : lastKnownAddress,
+      p2p: server.p2p?.toPlugin(isRetry: p2pRetry),
+      exclusions: exclusions,
+      dnsUpStreams: server.dnsServers,
+      upStreamProtocol: UpStreamProtocolEncoder().convert(
+        server.vpnProtocol,
+      ),
+    );
   }
 
   @override
@@ -455,9 +628,9 @@ class VpnDataSourceImpl implements VpnDataSource {
       };
     }
 
-    var auto = AutoBypassApps.empty;
+    var auto = (ru: const <String>{}, other: const <String>{});
     try {
-      auto = await autoBypassApps(_ruListsService);
+      auto = await _resolveAutoBypassApps(_ruListsService);
     } on Object {
       // No app list (platform error) - the picked apps still apply.
     }
@@ -473,10 +646,12 @@ class VpnDataSourceImpl implements VpnDataSource {
       return (excluded: <String>[], included: included);
     }
 
-    final bypassing = auto.bypassing(
-      otherOn: await _appSplitSettingsDataSource.getAutoRuCn(),
-      forcedVpn: await _appSplitSettingsDataSource.getForcedVpn(),
-    );
+    final otherOn = await _appSplitSettingsDataSource.getAutoRuCn();
+    final forcedVpn = (await _appSplitSettingsDataSource.getForcedVpn()).toSet();
+    final bypassing = <String>{
+      ...auto.ru,
+      if (otherOn) ...auto.other.difference(forcedVpn),
+    };
 
     return (excluded: ({...picked, ...bypassing}.toList()..sort()), included: <String>[]);
   }
@@ -519,9 +694,9 @@ class VpnDataSourceImpl implements VpnDataSource {
 
   /// Android 13+: the engine hands excluded routes to the OS as they are
   /// (Builder.excludeRoute, engine patch 0004) instead of their complement.
-  static Future<bool> _nativeExcludedRoutes() async {
+  Future<bool> _nativeExcludedRoutes() async {
     try {
-      return await InstalledAppsPlatform.sdkInt() >= 33;
+      return await _readAndroidSdkInt() >= 33;
     } on Object {
       return false;
     }

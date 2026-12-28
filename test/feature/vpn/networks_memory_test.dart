@@ -118,4 +118,85 @@ void main() {
     await NetworksMemory.forgetAll(preferences);
     expect(preferences.getKeys().where((k) => k.startsWith(AntiDpiAuto.subHintKeyPrefix)), isEmpty);
   });
+
+  test('reason and working SNI are remembered until midnight and cleared by forget/forgetAll', () async {
+    SharedPreferences.setMockInitialValues({});
+    final preferences = await SharedPreferences.getInstance();
+    const other = NetworkFingerprint(kind: 'mobile', gateway: '', dnsServers: [], searchDomains: []);
+    final today = DateTime(2026, 12, 24, 15);
+    final tomorrow = DateTime(2026, 12, 25, 0, 5);
+
+    await NetworkFingerprint.rememberKind(preferences, network);
+    await NetworksMemory.rememberReason(
+      preferences,
+      serverId: 'server-1',
+      network: network.key,
+      reason: 'tlsBlocked',
+      now: today,
+    );
+    await NetworksMemory.rememberSni(
+      preferences,
+      serverId: 'server-1',
+      network: network.key,
+      sni: 'alt.example.org',
+      now: today,
+    );
+    await NetworksMemory.rememberReason(
+      preferences,
+      serverId: 'server-2',
+      network: other.key,
+      reason: 'dnsLies',
+      now: today,
+    );
+
+    expect(
+      NetworksMemory.rememberedReason(preferences, serverId: 'server-1', network: network.key, now: today),
+      'tlsBlocked',
+    );
+    expect(
+      NetworksMemory.rememberedSni(preferences, serverId: 'server-1', network: network.key, now: today),
+      'alt.example.org',
+    );
+
+    final remembered = NetworksMemory.all(preferences, now: today);
+    expect(remembered.length, 2);
+    final wifi = remembered.firstWhere((n) => n.key == network.key);
+    expect(wifi.reasonByServer, {'server-1': 'tlsBlocked'});
+    expect(wifi.sniByServer, {'server-1': 'alt.example.org'});
+
+    // Expired after local midnight.
+    expect(
+      NetworksMemory.rememberedReason(preferences, serverId: 'server-1', network: network.key, now: tomorrow),
+      isNull,
+    );
+    expect(
+      NetworksMemory.rememberedSni(preferences, serverId: 'server-1', network: network.key, now: tomorrow),
+      isNull,
+    );
+    expect(NetworksMemory.all(preferences, now: tomorrow), isEmpty);
+
+    // Forget single network removes its reason and SNI keys too.
+    await NetworksMemory.forget(preferences, network.key);
+    expect(
+      preferences.getKeys().where((k) => k.endsWith('.${network.key}')),
+      isEmpty,
+    );
+    expect(
+      NetworksMemory.rememberedReason(preferences, serverId: 'server-2', network: other.key, now: today),
+      'dnsLies',
+    );
+
+    // Forget all removes every reason and SNI key.
+    await NetworksMemory.forgetAll(preferences);
+    expect(
+      preferences.getKeys().where(
+        (k) =>
+            k.startsWith(NetworksMemory.reasonKeyPrefix) ||
+            k.startsWith(NetworksMemory.reasonSeenKeyPrefix) ||
+            k.startsWith(NetworksMemory.sniKeyPrefix) ||
+            k.startsWith(NetworksMemory.sniSeenKeyPrefix),
+      ),
+      isEmpty,
+    );
+  });
 }

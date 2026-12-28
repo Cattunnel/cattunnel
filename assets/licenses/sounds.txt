@@ -1,0 +1,24 @@
+Sound effects bundled with CatTunnel (assets/sounds/)
+
+1. Compartment train ride (assets/sounds/train_ride.ogg)
+   Source: https://freesound.org/people/ldezem/sounds/528344/
+   Title:  "Passengers sleeping in night train. Moscow - St.Petersburg"
+   Author: ldezem (Freesound.org)
+   License: Creative Commons CC0 1.0 Universal (Public Domain Dedication)
+   http://creativecommons.org/publicdomain/zero/1.0/deed.en
+   Processing: Spectral stationary-floor extraction (passenger sounds removed),
+   physical-acoustic wheel-on-rail joint rhythm reconstruction, and seamless
+   5-minute stereo loop mastering.
+
+2. Cat purr (assets/sounds/cat_purr.ogg)
+   Source: https://freesound.org/s/496275
+   License: Creative Commons CC0 1.0 Universal (Public Domain Dedication)
+   http://creativecommons.org/publicdomain/zero/1.0/deed.en
+   Processing: Trimmed to a seamless 10-second loop.
+
+Creative Commons CC0 1.0 Universal Summary:
+The person who associated a work with this deed has dedicated the work to the
+public domain by waiving all of his or her rights to the work worldwide under
+copyright law, including all related and neighboring rights, to the extent
+allowed by law. You can copy, modify, distribute and perform the work, even for
+commercial purposes, all without asking permission.

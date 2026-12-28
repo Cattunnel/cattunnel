@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:trusttunnel/common/extensions/context_extensions.dart';
 import 'package:trusttunnel/common/localization/localization.dart';
 import 'package:trusttunnel/data/model/vpn_state.dart';
+import 'package:trusttunnel/data/repository/server_address_repository.dart';
 import 'package:trusttunnel/feature/security/domain/security_settings.dart';
 import 'package:trusttunnel/feature/server/servers/widget/scope/servers_scope.dart';
 import 'package:trusttunnel/feature/vpn/domain/connection_diagnostics.dart';
@@ -43,14 +44,19 @@ class _NetworkCheckScreenState extends State<NetworkCheckScreen> {
       return;
     }
     final preferences = context.dependencyFactory.sharedPreferences;
+    final addresses = ServerAddressRepository(addresses: context.dependencyFactory.serverAddressDataSource);
     final diagnostics = ConnectionDiagnostics(
       subscriptionRepository: context.repositoryFactory.subscriptionRepository,
       serverRepository: context.repositoryFactory.serverRepository,
       trustUserCas: SecuritySettings(preferences).trustUserCas,
       preferences: preferences,
+      lastAddress: addresses.lastAddress,
     );
     final check = NetworkCheck(
-      diagnose: (server) => diagnostics.run(server, otherServers: const [], onStep: (_, _) {}),
+      diagnose: (server, {required ip}) =>
+          diagnostics.run(server, otherServers: const [], onStep: (_, _) {}, ip: ip),
+      lastAddress: addresses.lastAddress,
+      saveAddress: addresses.saveAddress,
     );
     _check = check;
     setState(() {
@@ -70,6 +76,14 @@ class _NetworkCheckScreenState extends State<NetworkCheckScreen> {
       if (mounted) setState(() => _running = false);
     }
   }
+
+  String _dnsText(DnsCheck dns) => switch (dns) {
+    DnsCheck.match || DnsCheck.moved => context.ln.networkCheckDnsMatch,
+    DnsCheck.different => context.ln.networkCheckDnsDifferent,
+    DnsCheck.silent => context.ln.networkCheckDnsSilent,
+    DnsCheck.lies => context.ln.networkCheckDnsLies,
+    DnsCheck.unknown => context.ln.networkCheckDnsUnknown,
+  };
 
   @override
   Widget build(BuildContext context) => ScaffoldWrapper(
@@ -96,25 +110,25 @@ class _NetworkCheckScreenState extends State<NetworkCheckScreen> {
                     if (result.frozen)
                       Text(context.ln.diagVerdictAddressFrozen)
                     else ...[
-                      Text(
-                        result.dnsMatches == true
-                            ? context.ln.networkCheckDnsMatch
-                            : result.dnsMatches == false
-                            ? context.ln.networkCheckDnsDifferent
-                            : context.ln.networkCheckDnsUnknown,
-                      ),
+                      Text(_dnsText(result.dns)),
                       for (final port in result.tcp.entries)
                         Text(
                           'TCP ${port.key}: ${port.value ? context.ln.networkCheckReachable : context.ln.networkCheckUnreachable}',
                         ),
+                      if (result.sharedWith case final shared?)
+                        Text(context.ln.networkCheckSameAddress(shared.serverData.name)),
                       if (result.diagnosis != null)
                         TextButton(
                           onPressed: () => showDialog<void>(
                             context: context,
-                            builder: (_) => ConnectionDiagnosisDialog(
+                            builder: (dialogContext) => ConnectionDiagnosisDialog(
                               server: result.server,
                               otherServers: const [],
                               completedDiagnosis: result.diagnosis,
+                              onOpenNetworks: () {
+                                Navigator.of(dialogContext).pop();
+                                if (mounted) Navigator.of(context).pop();
+                              },
                             ),
                           ),
                           child: Text(context.ln.networkCheckDiagnosis),

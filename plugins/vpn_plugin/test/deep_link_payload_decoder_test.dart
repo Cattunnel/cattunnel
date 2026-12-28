@@ -3,6 +3,7 @@ import 'dart:convert';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:vpn_plugin/domain/configuration_codec.dart';
 import 'package:vpn_plugin/domain/deep_link_payload_codec.dart';
+import 'package:vpn_plugin/domain/xmux_settings.dart';
 import 'package:vpn_plugin/models/configuration.dart';
 import 'package:vpn_plugin/models/endpoint.dart';
 import 'package:vpn_plugin/models/upstream_protocol.dart';
@@ -210,7 +211,8 @@ void main() {
     expect(custom.endpoint.antiDpiMode, 5);
     expect(const ConfigurationCodec().encode(custom), contains('anti_dpi_desync = "-o1+s -d3+s"'));
     expect(roundTrip('-o3').endpoint.antiDpiDesync, '');
-    expect(roundTrip('-r1+s').endpoint.antiDpiDesync, '');
+    expect(roundTrip('-r1+s').endpoint.antiDpiDesync, '-r1+s');
+    expect(roundTrip('-x1+s').endpoint.antiDpiDesync, '');
     expect(roundTrip('-d7', antiDpi: false).endpoint.antiDpiDesync, '');
     expect(const ConfigurationCodec().encode(roundTrip('-d7', antiDpi: false)), isNot(contains('anti_dpi_desync')));
   });
@@ -322,5 +324,36 @@ void main() {
     final der = [0x30, 0x88, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xF6];
     final crafted = base64Url.encode([...bytes, 0x08, der.length, ...der]).replaceAll('=', '');
     expect(() => const DeepLinkPayloadDecoder().convert('tt://?$crafted'), throwsFormatException);
+  });
+
+  test('N3: a number above a tag bound is clamped and logged, the key still imports', () {
+    final chunks = <int>[];
+    List<int> v(int value) => value <= 0x3f ? [value] : [(value >> 8) | 0x40, value & 0xff];
+    void put(int tag, List<int> value) => chunks.addAll([...v(tag), ...v(value.length), ...value]);
+    put(0x00, [0x01]);
+    put(0x01, utf8.encode('vpn.example.org'));
+    put(0x02, utf8.encode('198.51.100.7:443'));
+    put(0x05, utf8.encode('alice'));
+    put(0x06, utf8.encode('pw'));
+    put(0x09, [0x01]);
+    put(0x46, [0x43, 0xE7]); // varint 999, max 64
+    put(0x60, [0x43, 0xE7]); // varint 999, max 16
+    final link = 'tt://?${base64Url.encode(chunks).replaceAll('=', '')}';
+
+    final warnings = <String>[];
+    final previous = TransportLog.writer;
+    TransportLog.writer = warnings.add;
+    addTearDown(() => TransportLog.writer = previous);
+
+    final ini = const DeepLinkPayloadDecoder().convert(link);
+    expect(ini, contains('h2_padding_frames_min = 64'));
+    expect(ini, contains('connect_xmux_conns_min = 16'));
+    final endpoint = const ConfigurationCodec().decode(ini).endpoint;
+    expect(endpoint.hostName, 'vpn.example.org');
+    expect(endpoint.h2PaddingFramesMin, 64);
+    expect(endpoint.tuning.connectXmux.connsMin, 16);
+    expect(warnings, hasLength(2));
+    expect(warnings.first, contains('0x46'));
+    expect(warnings.last, contains('0x60'));
   });
 }

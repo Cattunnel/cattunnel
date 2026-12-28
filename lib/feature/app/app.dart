@@ -18,6 +18,7 @@ import 'package:trusttunnel/feature/security/widgets/app_lock_gate.dart';
 import 'package:trusttunnel/feature/updates/widgets/update_watcher.dart';
 import 'package:trusttunnel/feature/vpn/widgets/connection_watchdog.dart';
 import 'package:trusttunnel/widgets/aero/aero_widgets.dart';
+import 'package:trusttunnel/widgets/scenes/plate_style.dart';
 import 'package:trusttunnel/widgets/secure_screen.dart';
 
 class App extends StatefulWidget {
@@ -53,6 +54,18 @@ class _AppState extends State<App> with WidgetsBindingObserver {
   }
 
   @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    super.didChangeAppLifecycleState(state);
+    if (state == AppLifecycleState.resumed) {
+      if (_aero || _plate != null) {
+        AeroClock.start();
+      }
+    } else {
+      AeroClock.stop();
+    }
+  }
+
+  @override
   void didChangeMetrics() {
     super.didChangeMetrics();
     unawaited(DeviceOrientationPolicy.apply());
@@ -69,7 +82,7 @@ class _AppState extends State<App> with WidgetsBindingObserver {
     listenable: Listenable.merge([
       AppLocalePreferences.current,
       AppearancePreferences.themeMode,
-      AppearancePreferences.style,
+      AppearancePreferences.cozyBackgroundListenable,
       AeroClock.phase,
     ]),
     builder: (context, _) => _buildApp(context, AppLocalePreferences.current.value.value ?? Localization.defaultLocale),
@@ -84,16 +97,35 @@ class _AppState extends State<App> with WidgetsBindingObserver {
 
   bool get _cityPop => AppearancePreferences.style.value == AppStyle.cityPop;
 
+  PlateLook? get _plate => switch (AppearancePreferences.style.value) {
+    AppStyle.aero2 => PlateLook.aero2,
+    AppStyle.radio => PlateLook.radio,
+    AppStyle.train => PlateLook.train,
+    _ => null,
+  };
+
   ThemeData? get _ownTheme {
     final factory = context.dependencyFactory;
     if (_y2k) return factory.y2kThemeData;
-    if (!_aero) return null;
+    if (_aero) {
+      return AeroClock.phase.value == AeroPhase.night ? factory.aeroNightThemeData : factory.aeroThemeData;
+    }
+    // In «System» theme mode the picture styles follow the phone's clock
+    // across all four phases (morning / day / evening / night) regardless of
+    // whether the OS itself is pinned to dark or light mode. Explicit Light or
+    // Dark choices still override as expected.
+    final plate = _plate;
+    if (plate != null && AppearancePreferences.themeMode.value == ThemeMode.system) {
+      return factory.plateThemeData(plate, night: AeroClock.phase.value == AeroPhase.night);
+    }
 
-    return AeroClock.phase.value == AeroPhase.night ? factory.aeroNightThemeData : factory.aeroThemeData;
+    return null;
   }
 
   Widget _buildApp(BuildContext context, Locale locale) {
-    if (_aero) {
+    final lifecycle = WidgetsBinding.instance.lifecycleState;
+    final visible = lifecycle == null || lifecycle == AppLifecycleState.resumed;
+    if ((_aero || _plate != null) && visible) {
       AeroClock.start();
     } else {
       AeroClock.stop();
@@ -103,14 +135,29 @@ class _AppState extends State<App> with WidgetsBindingObserver {
     return _materialApp(context, locale, own);
   }
 
+  ThemeData _baseTheme({required bool dark}) {
+    final factory = context.dependencyFactory;
+    final plate = _plate;
+    if (plate != null) return factory.plateThemeData(plate, night: dark);
+    final base = _cityPop
+        ? (dark ? factory.cityPopNightThemeData : factory.cityPopThemeData)
+        : (dark ? factory.darkThemeData : factory.lightThemeData);
+    if (!_cityPop && AppearancePreferences.hasCozyBackground) {
+      return base.copyWith(scaffoldBackgroundColor: Colors.transparent);
+    }
+
+    return base;
+  }
+
   Widget _materialApp(BuildContext context, Locale locale, ThemeData? own) => MaterialApp(
     scaffoldMessengerKey: appMessengerKey,
     navigatorKey: appNavigatorKey,
     // «City pop» keeps the light/dark setting: its paper theme or its night one.
-    theme: own ?? (_cityPop ? context.dependencyFactory.cityPopThemeData : context.dependencyFactory.lightThemeData),
-    darkTheme:
-        own ?? (_cityPop ? context.dependencyFactory.cityPopNightThemeData : context.dependencyFactory.darkThemeData),
-    themeMode: own != null ? ThemeMode.dark : AppearancePreferences.themeMode.value,
+    theme: own ?? _baseTheme(dark: false),
+    darkTheme: own ?? _baseTheme(dark: true),
+    themeMode: own != null
+        ? (own.brightness == Brightness.dark ? ThemeMode.dark : ThemeMode.light)
+        : AppearancePreferences.themeMode.value,
     navigatorObservers: [
       LoggingNavigatorObserver(
         navigatorName: 'root',

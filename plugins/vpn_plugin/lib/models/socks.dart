@@ -38,7 +38,7 @@ final class Socks {
   });
 
   @override
-  String toString() => 'Socks(address: $address, username: $username, password: $password)';
+  String toString() => 'Socks(address: $address, username: ***, password: ***)';
 
   @override
   bool operator ==(covariant Socks other) {

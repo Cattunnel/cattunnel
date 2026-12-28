@@ -16,10 +16,13 @@ import 'package:meta/meta.dart';
 import 'package:vpn_plugin/domain/cattail_settings.dart';
 import 'package:vpn_plugin/domain/desync_string.dart';
 import 'package:vpn_plugin/domain/rotation_addresses.dart';
+import 'package:vpn_plugin/domain/xmux_settings.dart';
 import 'package:vpn_plugin/models/configuration.dart';
 import 'package:vpn_plugin/models/configuration_log_level.dart';
 import 'package:vpn_plugin/models/endpoint.dart';
 import 'package:vpn_plugin/models/ini_document.dart';
+import 'package:vpn_plugin/models/outbound_socks.dart';
+import 'package:vpn_plugin/models/p2p_settings.dart';
 import 'package:vpn_plugin/models/socks.dart';
 import 'package:vpn_plugin/models/tun.dart';
 import 'package:vpn_plugin/models/upstream_protocol.dart';
@@ -45,6 +48,9 @@ abstract final class ConfigurationCodecKeys {
 
   /// Top-level post-quantum group toggle key.
   static const postQuantumGroupEnabled = 'post_quantum_group_enabled';
+
+  /// Top-level internal loopback SOCKS5 app-proxy toggle key.
+  static const appProxyEnabled = 'app_proxy_enabled';
 
   /// Top-level exclusions list key.
   static const exclusions = 'exclusions';
@@ -74,6 +80,9 @@ abstract final class ConfigurationCodecKeys {
 
   /// Endpoint addresses list key.
   static const addresses = 'addresses';
+
+  /// The last verified "IP:port" of an endpoint given by name.
+  static const lastKnownAddress = 'last_known_address';
 
   /// Endpoint IPv6 capability key.
   static const hasIpv6 = 'has_ipv6';
@@ -112,6 +121,9 @@ abstract final class ConfigurationCodecKeys {
   /// The values the app writes; the engine knows `openssl`/`default` too,
   /// but those look like no browser at all.
   static const tlsProfiles = {'chrome', 'chrome_canary', 'firefox', 'okhttp'};
+
+  /// Chromium major version mirrored from engine `core/src/utils.cpp` (`sec-ch-ua` and Chrome profile label).
+  static const engineChromeMajor = 157;
 
   /// Engine 1.3 TLS authorization key (see Endpoint.clientRandomAuthKey).
   static const clientRandomAuthKey = 'client_random_auth_key';
@@ -191,6 +203,42 @@ abstract final class ConfigurationCodecKeys {
   /// Endpoint.xhttpServerKey.
   static const xhttpServerKey = 'xhttp_server_key';
 
+  /// NineLives/XHTTP uplink PAD (0x06) configuration keys and bounds.
+  static const xhttpPadFrames = 'xhttp_pad_frames';
+  static const xhttpPadMinBytes = 'xhttp_pad_min_bytes';
+  static const xhttpPadMaxBytes = 'xhttp_pad_max_bytes';
+  static const xhttpPadBudget = 'xhttp_pad_budget';
+  static const xhttpPadFramesMax = 64;
+  static const xhttpPadBytesMax = 1024;
+  static const xhttpPadBudgetMax = 65536;
+
+  /// CatTunnel 1.5.10 (127): c2s upload frame & CONNECT/XHTTP XMUX flat keys under `[endpoint]`.
+  static const connectUploadFrame = 'connect_upload_frame';
+  static const xhttpUploadFrame = 'xhttp_upload_frame';
+  static const connectXmuxConnsMin = 'connect_xmux_conns_min';
+  static const connectXmuxConnsMax = 'connect_xmux_conns_max';
+  static const connectXmuxStreamsMin = 'connect_xmux_streams_min';
+  static const connectXmuxStreamsMax = 'connect_xmux_streams_max';
+  static const connectXmuxPauseMinMs = 'connect_xmux_pause_min_ms';
+  static const connectXmuxPauseMaxMs = 'connect_xmux_pause_max_ms';
+  static const connectXmuxHandshakesPerMin = 'connect_xmux_handshakes_per_min';
+  static const connectXmuxLifetimeMinSecs = 'connect_xmux_lifetime_min_secs';
+  static const connectXmuxLifetimeMaxSecs = 'connect_xmux_lifetime_max_secs';
+  static const xhttpXmuxConnsMin = 'xhttp_xmux_conns_min';
+  static const xhttpXmuxConnsMax = 'xhttp_xmux_conns_max';
+  static const xhttpXmuxStreamsMin = 'xhttp_xmux_streams_min';
+  static const xhttpXmuxStreamsMax = 'xhttp_xmux_streams_max';
+  static const xhttpXmuxPauseMinMs = 'xhttp_xmux_pause_min_ms';
+  static const xhttpXmuxPauseMaxMs = 'xhttp_xmux_pause_max_ms';
+  static const xhttpXmuxHandshakesPerMin = 'xhttp_xmux_handshakes_per_min';
+  static const xhttpXmuxLifetimeMinSecs = 'xhttp_xmux_lifetime_min_secs';
+  static const xhttpXmuxLifetimeMaxSecs = 'xhttp_xmux_lifetime_max_secs';
+
+  /// CatTunnel 1.5.10 (134): unified pad module keys under `[endpoint]`.
+  static const padMode = 'pad_mode';
+  static const padScheme = 'pad_scheme';
+  static const xhttpTlsPad = 'xhttp_tls_pad';
+
   /// CatTunnel: engine `sni_pool` (own build) - ready SNI names without the
   /// main one (see Endpoint.sniPool). Absent - the engine uses one name.
   static const sniPool = 'sni_pool';
@@ -216,6 +264,7 @@ abstract final class ConfigurationCodecKeys {
   static const cattailPorts = 'ports';
   static const cattailKey = 'key';
   static const cattailPattern = 'pattern';
+  static const cattailMaxBurstBytes = 'max_burst_bytes';
 
   /// A usable endpoint key: base64 of 32 bytes (an Ed25519 public key).
   static bool isValidXhttpServerKey(String key) {
@@ -232,6 +281,19 @@ abstract final class ConfigurationCodecKeys {
 
   /// Read from `tt://` links only; never written for the engine.
   static const ruExit = 'ru_exit';
+
+  /// CatTunnel 1.6: a home server, `[endpoint.p2p]` (tags 0x75-0x7A).
+  static const p2pSection = 'endpoint.p2p';
+  static const p2pEnabled = 'enabled';
+  static const p2pKey = 'key';
+  static const p2pMask = 'mask';
+  static const p2pRendezvous = 'rendezvous';
+  static const p2pKnownAddresses = 'known_addresses';
+
+  /// CatTunnel 1.6: the proxy to the server, `[outbound_socks5]`; its
+  /// address, username and password have the names of the SOCKS keys below.
+  static const outboundSocksSection = 'outbound_socks5';
+  static const firstHopAddresses = 'first_hop_addresses';
 
   // Tun keys
   /// TUN included routes list key.
@@ -297,20 +359,72 @@ final class ConfigurationEncoder extends Converter<Configuration, String> {
   const ConfigurationEncoder();
 
   @override
-  String convert(Configuration config) {
+  String convert(Configuration config) => _encode(
+    config,
+    vpnMode: config.vpnMode,
+    killSwitchEnabled: config.killSwitchEnabled,
+    appProxyEnabled: true,
+    exclusions: config.endpoint.exclusions,
+    includeTun: true,
+  );
+
+  /// Encodes [config] as the first hop of a two-hop chain: no `[listener.tun]`,
+  /// `killswitch_enabled = true`, `vpn_mode = "general"`, empty `exclusions`,
+  /// and no `app_proxy_enabled`. The platform adds `[listener.socks]` with a
+  /// fresh loopback port and credentials on every start.
+  String encodeFirstHop(Configuration config) => _encode(
+    config,
+    vpnMode: VpnMode.general,
+    killSwitchEnabled: true,
+    appProxyEnabled: false,
+    exclusions: const [],
+    includeTun: false,
+  );
+
+  /// Encodes [config] as the second (exit) hop of a two-hop chain: keeps the
+  /// TUN listener and routing profile, and forces `killswitch_enabled = true`
+  /// as required by the engine for `[outbound_socks5]`. The platform adds
+  /// `[outbound_socks5]` on every start.
+  String encodeSecondHop(Configuration config) => _encode(
+    config,
+    vpnMode: config.vpnMode,
+    killSwitchEnabled: true,
+    appProxyEnabled: true,
+    exclusions: config.endpoint.exclusions,
+    includeTun: true,
+  );
+
+  String _encode(
+    Configuration config, {
+    required VpnMode vpnMode,
+    required bool killSwitchEnabled,
+    required bool appProxyEnabled,
+    required List<String> exclusions,
+    required bool includeTun,
+  }) {
     final IniDocument document = IniDocument();
 
     final IniSection top = document.section(null);
     top.setString(ConfigurationCodecKeys.logLevel, config.logLevel.value);
-    top.setString(ConfigurationCodecKeys.vpnMode, config.vpnMode.value);
-    top.setBool(ConfigurationCodecKeys.killSwitchEnabled, config.killSwitchEnabled);
+    top.setString(ConfigurationCodecKeys.vpnMode, vpnMode.value);
+    top.setBool(ConfigurationCodecKeys.killSwitchEnabled, killSwitchEnabled);
     top.setBool(ConfigurationCodecKeys.postQuantumGroupEnabled, config.postQuantumGroupEnabled);
-    top.setStringList(ConfigurationCodecKeys.exclusions, config.endpoint.exclusions);
+    // The app's own requests go through the engine that has the TUN.
+    if (config.listensOnSocks) {
+      top.setBool(ConfigurationCodecKeys.appProxyEnabled, false);
+    } else if (appProxyEnabled) {
+      top.setBool(ConfigurationCodecKeys.appProxyEnabled, true);
+    }
+    top.setStringList(ConfigurationCodecKeys.exclusions, exclusions);
 
     final IniSection endpoint = document.section(ConfigurationCodecKeys.endpointSection);
 
     endpoint.setString(ConfigurationCodecKeys.hostname, config.endpoint.hostName);
     endpoint.setStringList(ConfigurationCodecKeys.addresses, _normalizeAddresses(config.endpoint.addresses));
+    // Written only when there is one: configs of a first connect stay as they were.
+    if (config.endpoint.lastKnownAddress.isNotEmpty) {
+      endpoint.setString(ConfigurationCodecKeys.lastKnownAddress, config.endpoint.lastKnownAddress);
+    }
     endpoint.setBool(ConfigurationCodecKeys.hasIpv6, config.endpoint.hasIpv6);
     endpoint.setString(ConfigurationCodecKeys.username, config.endpoint.username);
     endpoint.setString(ConfigurationCodecKeys.password, config.endpoint.password);
@@ -414,9 +528,68 @@ final class ConfigurationEncoder extends Converter<Configuration, String> {
       if (key.isNotEmpty) {
         endpoint.setString(ConfigurationCodecKeys.xhttpServerKey, key);
       }
+      final padFrames = config.endpoint.xhttpPadFrames.clamp(0, ConfigurationCodecKeys.xhttpPadFramesMax);
+      if (padFrames > 0) {
+        final padMin = config.endpoint.xhttpPadMinBytes.clamp(0, ConfigurationCodecKeys.xhttpPadBytesMax);
+        final padMax = config.endpoint.xhttpPadMaxBytes.clamp(padMin, ConfigurationCodecKeys.xhttpPadBytesMax);
+        final padBudget = config.endpoint.xhttpPadBudget.clamp(0, ConfigurationCodecKeys.xhttpPadBudgetMax);
+        endpoint.setInt(ConfigurationCodecKeys.xhttpPadFrames, padFrames);
+        endpoint.setInt(ConfigurationCodecKeys.xhttpPadMinBytes, padMin);
+        endpoint.setInt(ConfigurationCodecKeys.xhttpPadMaxBytes, padMax);
+        endpoint.setInt(ConfigurationCodecKeys.xhttpPadBudget, padBudget);
+      }
     }
     if (config.endpoint.blockQuic) {
       endpoint.setBool(ConfigurationCodecKeys.blockQuic, true);
+    }
+    final tuning = config.endpoint.tuning;
+    if (tuning.connectUploadFrame != UploadFrameBounds.defaultBytes) {
+      endpoint.setInt(
+        ConfigurationCodecKeys.connectUploadFrame,
+        UploadFrameBounds.normalize(tuning.connectUploadFrame),
+      );
+    }
+    if (tuning.xhttpUploadFrame != UploadFrameBounds.defaultBytes) {
+      endpoint.setInt(
+        ConfigurationCodecKeys.xhttpUploadFrame,
+        UploadFrameBounds.normalize(tuning.xhttpUploadFrame),
+      );
+    }
+    void writeXmux(XmuxSettings raw, XmuxSettings def, String prefix, {required bool isXhttp}) {
+      final x = raw.normalize(isXhttp: isXhttp);
+      if (x.connsMin != def.connsMin) endpoint.setInt('${prefix}conns_min', x.connsMin);
+      if (x.connsMax != def.connsMax) endpoint.setInt('${prefix}conns_max', x.connsMax);
+      if (x.streamsMin != def.streamsMin) endpoint.setInt('${prefix}streams_min', x.streamsMin);
+      if (x.streamsMax != def.streamsMax) endpoint.setInt('${prefix}streams_max', x.streamsMax);
+      if (x.handshakePauseMinMs != def.handshakePauseMinMs) {
+        endpoint.setInt('${prefix}pause_min_ms', x.handshakePauseMinMs);
+      }
+      if (x.handshakePauseMaxMs != def.handshakePauseMaxMs) {
+        endpoint.setInt('${prefix}pause_max_ms', x.handshakePauseMaxMs);
+      }
+      if (x.handshakesPerMin != def.handshakesPerMin) {
+        endpoint.setInt('${prefix}handshakes_per_min', x.handshakesPerMin);
+      }
+      if (x.tlsLifetimeMinSecs != def.tlsLifetimeMinSecs) {
+        endpoint.setInt('${prefix}lifetime_min_secs', x.tlsLifetimeMinSecs);
+      }
+      if (x.tlsLifetimeMaxSecs != def.tlsLifetimeMaxSecs) {
+        endpoint.setInt('${prefix}lifetime_max_secs', x.tlsLifetimeMaxSecs);
+      }
+    }
+
+    writeXmux(tuning.connectXmux, XmuxSettings.connectDefault, 'connect_xmux_', isXhttp: false);
+    writeXmux(tuning.xhttpXmux, XmuxSettings.xhttpDefault, 'xhttp_xmux_', isXhttp: true);
+    final padMode = PadMode.normalize(tuning.padMode);
+    if (padMode != PadMode.off) {
+      endpoint.setString(ConfigurationCodecKeys.padMode, padMode);
+    }
+    final padScheme = PadMode.normalizeScheme(tuning.padScheme);
+    if (padScheme.isNotEmpty) {
+      endpoint.setString(ConfigurationCodecKeys.padScheme, padScheme);
+    }
+    if (tuning.xhttpTlsPad) {
+      endpoint.setBool(ConfigurationCodecKeys.xhttpTlsPad, true);
     }
     endpoint.setStringList(ConfigurationCodecKeys.dnsUpStreams, config.endpoint.dnsUpStreams);
     endpoint.setString(ConfigurationCodecKeys.name, _escapeCharsEncoder.convert(config.endpoint.name));
@@ -436,26 +609,60 @@ final class ConfigurationEncoder extends Converter<Configuration, String> {
             ..setString(ConfigurationCodecKeys.cattailKey, cattailKey);
       final pattern = CattailSettings.normalizePattern(config.endpoint.cattailPattern);
       if (pattern != null && pattern.isNotEmpty) cattail.setString(ConfigurationCodecKeys.cattailPattern, pattern);
+      final maxBurst = CattailSettings.normalizeMaxBurstBytes(config.endpoint.cattailMaxBurstBytes);
+      if (maxBurst != null) cattail.setInt(ConfigurationCodecKeys.cattailMaxBurstBytes, maxBurst);
     }
 
-    document.section(ConfigurationCodecKeys.listenerSection);
-
-    final IniSection tun = document.section(ConfigurationCodecKeys.tunSection);
-    tun.setStringList(ConfigurationCodecKeys.includedRoutes, config.tun.includedRoutes);
-    tun.setStringList(ConfigurationCodecKeys.excludedRoutes, config.tun.excludedRoutes);
-    tun.setInt(ConfigurationCodecKeys.mtuSize, config.tun.mtuSize);
-    // Only when set: the desktop CLI and the unpatched engine never see them.
-    if (config.tun.excludedApps.isNotEmpty) {
-      tun.setStringList(ConfigurationCodecKeys.excludedApps, config.tun.excludedApps);
+    if (config.endpoint.p2p case final p2p?) {
+      final section =
+          document.section(ConfigurationCodecKeys.p2pSection)
+            ..setBool(ConfigurationCodecKeys.p2pEnabled, true)
+            ..setString(ConfigurationCodecKeys.p2pKey, p2p.key)
+            ..setBool(ConfigurationCodecKeys.p2pMask, p2p.mask);
+      // The form matters: with a list every service has its own key.
+      if (p2p.serviceKeys || p2p.rendezvous.isEmpty) {
+        section.setStringList(ConfigurationCodecKeys.p2pRendezvous, p2p.rendezvous);
+      } else {
+        section.setString(ConfigurationCodecKeys.p2pRendezvous, p2p.rendezvous.first);
+      }
+      if (p2p.knownAddresses.isNotEmpty) {
+        section.setStringList(ConfigurationCodecKeys.p2pKnownAddresses, p2p.knownAddresses);
+      }
     }
-    if (config.tun.includedApps.isNotEmpty) {
-      tun.setStringList(ConfigurationCodecKeys.includedApps, config.tun.includedApps);
+
+    if (config.outboundSocks case final proxy?) {
+      document.section(ConfigurationCodecKeys.outboundSocksSection)
+        ..setString(ConfigurationCodecKeys.socksAddress, proxy.address)
+        ..setString(ConfigurationCodecKeys.socksUsername, proxy.username)
+        ..setString(ConfigurationCodecKeys.socksPassword, proxy.password)
+        ..setStringList(ConfigurationCodecKeys.firstHopAddresses, proxy.firstHopAddresses);
     }
 
-    // final IniSection socks = document.section(ConfigurationCodecKeys.socksSection);
-    // socks.setString(ConfigurationCodecKeys.socksAddress, config.socks.address);
-    // socks.setString(ConfigurationCodecKeys.socksUsername, config.socks.username);
-    // socks.setString(ConfigurationCodecKeys.socksPassword, config.socks.password);
+    if (config.listensOnSocks) {
+      document.section(ConfigurationCodecKeys.listenerSection);
+      document.section(ConfigurationCodecKeys.socksSection)
+        ..setString(ConfigurationCodecKeys.socksAddress, config.socks.address)
+        ..setString(ConfigurationCodecKeys.socksUsername, config.socks.username)
+        ..setString(ConfigurationCodecKeys.socksPassword, config.socks.password);
+
+      return document.toString();
+    }
+
+    if (includeTun) {
+      document.section(ConfigurationCodecKeys.listenerSection);
+
+      final IniSection tun = document.section(ConfigurationCodecKeys.tunSection);
+      tun.setStringList(ConfigurationCodecKeys.includedRoutes, config.tun.includedRoutes);
+      tun.setStringList(ConfigurationCodecKeys.excludedRoutes, config.tun.excludedRoutes);
+      tun.setInt(ConfigurationCodecKeys.mtuSize, config.tun.mtuSize);
+      // Only when set: the desktop CLI and the unpatched engine never see them.
+      if (config.tun.excludedApps.isNotEmpty) {
+        tun.setStringList(ConfigurationCodecKeys.excludedApps, config.tun.excludedApps);
+      }
+      if (config.tun.includedApps.isNotEmpty) {
+        tun.setStringList(ConfigurationCodecKeys.includedApps, config.tun.includedApps);
+      }
+    }
 
     return document.toString();
   }
@@ -506,7 +713,7 @@ final class ConfigurationDecoder extends Converter<String, Configuration> {
     final String vpnModeStr = top.getString(ConfigurationCodecKeys.vpnMode) ?? VpnMode.general.value;
 
     final bool killSwitchEnabled = top.getBool(ConfigurationCodecKeys.killSwitchEnabled) ?? true;
-    final bool postQuantumGroupEnabled = top.getBool(ConfigurationCodecKeys.postQuantumGroupEnabled) ?? false;
+    final bool postQuantumGroupEnabled = top.getBool(ConfigurationCodecKeys.postQuantumGroupEnabled) ?? true;
 
     final List<String> exclusions = top.getStringList(ConfigurationCodecKeys.exclusions) ?? const <String>[];
 
@@ -603,6 +810,20 @@ final class ConfigurationDecoder extends Converter<String, Configuration> {
     final String xhttpPathRaw = (endpoint.getString(ConfigurationCodecKeys.xhttpPath) ?? '').trim();
     final String xhttpPath = xhttpPathRaw.startsWith('/') ? xhttpPathRaw : '';
     final String xhttpServerKey = (endpoint.getString(ConfigurationCodecKeys.xhttpServerKey) ?? '').trim();
+    final int xhttpPadFrames = (endpoint.getInt(ConfigurationCodecKeys.xhttpPadFrames) ?? Endpoint.xhttpPadFramesDefault)
+        .clamp(0, ConfigurationCodecKeys.xhttpPadFramesMax);
+    final int xhttpPadMinBytes =
+        (endpoint.getInt(ConfigurationCodecKeys.xhttpPadMinBytes) ?? Endpoint.xhttpPadMinBytesDefault).clamp(
+          0,
+          ConfigurationCodecKeys.xhttpPadBytesMax,
+        );
+    final int xhttpPadMaxBytes =
+        (endpoint.getInt(ConfigurationCodecKeys.xhttpPadMaxBytes) ?? Endpoint.xhttpPadMaxBytesDefault).clamp(
+          xhttpPadMinBytes,
+          ConfigurationCodecKeys.xhttpPadBytesMax,
+        );
+    final int xhttpPadBudget = (endpoint.getInt(ConfigurationCodecKeys.xhttpPadBudget) ?? Endpoint.xhttpPadBudgetDefault)
+        .clamp(0, ConfigurationCodecKeys.xhttpPadBudgetMax);
     final bool blockQuic = endpoint.getBool(ConfigurationCodecKeys.blockQuic) ?? false;
 
     final List<String> includedRoutes =
@@ -649,6 +870,7 @@ final class ConfigurationDecoder extends Converter<String, Configuration> {
                   fallback: UpStreamProtocol.http2,
                 ),
         addresses: addresses,
+        lastKnownAddress: endpoint.getString(ConfigurationCodecKeys.lastKnownAddress) ?? '',
         dnsUpStreams: dnsUpStreams,
         exclusions: exclusions,
         clientRandom: clientRandom,
@@ -673,6 +895,10 @@ final class ConfigurationDecoder extends Converter<String, Configuration> {
         xhttpEnabled: xhttpEnabled,
         xhttpPath: xhttpPath,
         xhttpServerKey: xhttpServerKey,
+        xhttpPadFrames: xhttpPadFrames,
+        xhttpPadMinBytes: xhttpPadMinBytes,
+        xhttpPadMaxBytes: xhttpPadMaxBytes,
+        xhttpPadBudget: xhttpPadBudget,
         sniPool: sniPool,
         rotationAddresses: rotationAddresses,
         rotationEnabled: rotationAddresses.isNotEmpty,
@@ -684,9 +910,16 @@ final class ConfigurationDecoder extends Converter<String, Configuration> {
         cattailKey: CattailSettings.isValidKey(cattailKeyRaw) ? cattailKeyRaw : '',
         cattailPattern:
             CattailSettings.normalizePattern(cattail.getString(ConfigurationCodecKeys.cattailPattern) ?? '') ?? '',
+        cattailMaxBurstBytes:
+            CattailSettings.normalizeMaxBurstBytes(cattail.getInt(ConfigurationCodecKeys.cattailMaxBurstBytes)) ??
+            CattailSettings.defaultMaxBurstBytes,
+        tuning: _decodeTuning(endpoint),
         blockQuic: blockQuic,
         ruExit: ruExit,
+        p2p: _decodeP2p(document.section(ConfigurationCodecKeys.p2pSection)),
       ),
+      listensOnSocks: socks.entries.isNotEmpty && tun.entries.isEmpty,
+      outboundSocks: _decodeOutboundSocks(document.section(ConfigurationCodecKeys.outboundSocksSection)),
       tun: Tun(
         includedRoutes: includedRoutes,
         excludedRoutes: excludedRoutes,
@@ -708,6 +941,70 @@ final class ConfigurationDecoder extends Converter<String, Configuration> {
   static String _normalizePem(String value) {
     if (value.isEmpty) return '';
     return value.replaceAll(Platform.lineTerminator, '\n');
+  }
+
+  static P2pSettings? _decodeP2p(IniSection section) {
+    if (!(section.getBool(ConfigurationCodecKeys.p2pEnabled) ?? false)) return null;
+    final services = section.getStringList(ConfigurationCodecKeys.p2pRendezvous);
+    final single = services == null ? section.getString(ConfigurationCodecKeys.p2pRendezvous) : null;
+    final p2p = P2pSettings(
+      key: (section.getString(ConfigurationCodecKeys.p2pKey) ?? '').trim(),
+      mask: section.getBool(ConfigurationCodecKeys.p2pMask) ?? true,
+      rendezvous: services ?? [if (single != null) single],
+      knownAddresses: section.getStringList(ConfigurationCodecKeys.p2pKnownAddresses) ?? const [],
+      serviceKeys: single == null,
+    );
+    // Without a valid section this would connect as an ordinary server.
+    if (!p2p.isValid) throw const FormatException('Invalid [endpoint.p2p] section');
+
+    return p2p;
+  }
+
+  static OutboundSocks? _decodeOutboundSocks(IniSection section) {
+    final address = section.getString(ConfigurationCodecKeys.socksAddress);
+
+    return address == null
+        ? null
+        : OutboundSocks(
+          address: address,
+          username: section.getString(ConfigurationCodecKeys.socksUsername) ?? '',
+          password: section.getString(ConfigurationCodecKeys.socksPassword) ?? '',
+          firstHopAddresses: section.getStringList(ConfigurationCodecKeys.firstHopAddresses) ?? const [],
+        );
+  }
+
+  static TransportTuning _decodeTuning(IniSection endpoint) {
+    int readFrame(String key) {
+      final rawInt = endpoint.getInt(key);
+      if (rawInt != null) return UploadFrameBounds.normalize(rawInt);
+      return switch (endpoint.getString(key)?.trim()) {
+        'browser' => 4096,
+        'nginx' => 8192,
+        _ => UploadFrameBounds.defaultBytes,
+      };
+    }
+
+    XmuxSettings readXmux(String prefix, XmuxSettings def, {required bool isXhttp}) => XmuxSettings(
+      connsMin: endpoint.getInt('${prefix}conns_min') ?? def.connsMin,
+      connsMax: endpoint.getInt('${prefix}conns_max') ?? def.connsMax,
+      streamsMin: endpoint.getInt('${prefix}streams_min') ?? def.streamsMin,
+      streamsMax: endpoint.getInt('${prefix}streams_max') ?? def.streamsMax,
+      handshakePauseMinMs: endpoint.getInt('${prefix}pause_min_ms') ?? def.handshakePauseMinMs,
+      handshakePauseMaxMs: endpoint.getInt('${prefix}pause_max_ms') ?? def.handshakePauseMaxMs,
+      handshakesPerMin: endpoint.getInt('${prefix}handshakes_per_min') ?? def.handshakesPerMin,
+      tlsLifetimeMinSecs: endpoint.getInt('${prefix}lifetime_min_secs') ?? def.tlsLifetimeMinSecs,
+      tlsLifetimeMaxSecs: endpoint.getInt('${prefix}lifetime_max_secs') ?? def.tlsLifetimeMaxSecs,
+    ).normalize(isXhttp: isXhttp);
+
+    return TransportTuning(
+      connectUploadFrame: readFrame(ConfigurationCodecKeys.connectUploadFrame),
+      xhttpUploadFrame: readFrame(ConfigurationCodecKeys.xhttpUploadFrame),
+      connectXmux: readXmux('connect_xmux_', XmuxSettings.connectDefault, isXhttp: false),
+      xhttpXmux: readXmux('xhttp_xmux_', XmuxSettings.xhttpDefault, isXhttp: true),
+      padMode: PadMode.normalize(endpoint.getString(ConfigurationCodecKeys.padMode)),
+      padScheme: PadMode.normalizeScheme(endpoint.getString(ConfigurationCodecKeys.padScheme)),
+      xhttpTlsPad: endpoint.getBool(ConfigurationCodecKeys.xhttpTlsPad) ?? false,
+    );
   }
 
   static T _enumByValue<T>(

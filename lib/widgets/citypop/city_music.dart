@@ -45,7 +45,13 @@ class AudioplayersCityMusic implements CityMusicPlayer {
   Future<void> play() async => (await _get()).resume();
 
   @override
-  Future<void> pause() async => _player?.pause();
+  Future<void> pause() async {
+    final player = _player;
+    if (player == null) return;
+    await player.stop();
+    await player.release();
+    _ready = false;
+  }
 
   @override
   Future<void> dispose() async => _player?.dispose();

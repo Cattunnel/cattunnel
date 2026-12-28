@@ -1,0 +1,227 @@
+{
+  "description": "Links with a home server (tt://). Invented keys, documentation addresses. Written by the app (claude/16-base, plugins/vpn_plugin), checked by the app and the engine. Lists: varint length + UTF-8, repeated. Bool: one byte 0/1. \"rendezvous\" in \"expected\" is a string when separate_service_keys is false, as in the config of the engine.",
+  "version": 12880,
+  "version_varint_hex": "7250",
+  "tags": {
+    "enabled": "0x75",
+    "key": "0x76",
+    "mask": "0x77",
+    "rendezvous": "0x78",
+    "known_addresses": "0x79",
+    "separate_service_keys": "0x7A"
+  },
+  "valid": [
+    {
+      "name": "two_services_no_address",
+      "note": "No tag 0x02: a home does not need an address",
+      "link": "tt://?AAJyUAwESG9tZQEQaG9tZS5leGFtcGxlLm9yZwUEdXNlcgYEcGFzcwkBAkB1AQFAdiALMFV6n8TpDjNYfaLH7BE2W4Clyu8UOV6DqM3yFzxhhkB3AQFAeCMPMTkyLjAuMi4xMDozNDc4EjE5OC41MS4xMDAuMjA6MzQ3OEB6AQE",
+      "expected": {
+        "name": "Home",
+        "hostname": "home.example.org",
+        "username": "user",
+        "password": "pass",
+        "upstream_protocol": "http3",
+        "addresses": [],
+        "p2p": {
+          "enabled": true,
+          "key": "CzBVep/E6Q4zWH2ix+wRNluApcrvFDleg6jN8hc8YYY=",
+          "mask": true,
+          "rendezvous": [
+            "192.0.2.10:3478",
+            "198.51.100.20:3478"
+          ],
+          "known_addresses": [],
+          "separate_service_keys": true
+        }
+      }
+    },
+    {
+      "name": "address_mask_off_known",
+      "note": "One service in a list is not the same as a single string: 0x7A = 1",
+      "link": "tt://?AAJyUAwESG9tZQEQaG9tZS5leGFtcGxlLm9yZwIUaG9tZS5leGFtcGxlLm9yZzo0NDMFBHVzZXIGBHBhc3MJAQJAdQEBQHYgCzBVep_E6Q4zWH2ix-wRNluApcrvFDleg6jN8hc8YYZAdwEAQHgQDzE5Mi4wLjIuMTA6MzQ3OEB5EhEyMDMuMC4xMTMuNzo1MTgyMEB6AQE",
+      "expected": {
+        "name": "Home",
+        "hostname": "home.example.org",
+        "username": "user",
+        "password": "pass",
+        "upstream_protocol": "http3",
+        "addresses": [
+          "home.example.org:443"
+        ],
+        "p2p": {
+          "enabled": true,
+          "key": "CzBVep/E6Q4zWH2ix+wRNluApcrvFDleg6jN8hc8YYY=",
+          "mask": false,
+          "rendezvous": [
+            "192.0.2.10:3478"
+          ],
+          "known_addresses": [
+            "203.0.113.7:51820"
+          ],
+          "separate_service_keys": true
+        }
+      }
+    },
+    {
+      "name": "single_service_string",
+      "note": "rendezvous = \"IP:port\", one key for all: 0x7A = 0",
+      "link": "tt://?AAJyUAwESG9tZQEQaG9tZS5leGFtcGxlLm9yZwUEdXNlcgYEcGFzcwkBAkB1AQFAdiALMFV6n8TpDjNYfaLH7BE2W4Clyu8UOV6DqM3yFzxhhkB3AQFAeBAPMTkyLjAuMi4xMDozNDc4QHoBAA",
+      "expected": {
+        "name": "Home",
+        "hostname": "home.example.org",
+        "username": "user",
+        "password": "pass",
+        "upstream_protocol": "http3",
+        "addresses": [],
+        "p2p": {
+          "enabled": true,
+          "key": "CzBVep/E6Q4zWH2ix+wRNluApcrvFDleg6jN8hc8YYY=",
+          "mask": true,
+          "rendezvous": "192.0.2.10:3478",
+          "known_addresses": [],
+          "separate_service_keys": false
+        }
+      }
+    },
+    {
+      "name": "known_addresses_only",
+      "note": "No services: rendezvous = [] in the config",
+      "link": "tt://?AAJyUAwESG9tZQEQaG9tZS5leGFtcGxlLm9yZwUEdXNlcgYEcGFzcwkBAkB1AQFAdiALMFV6n8TpDjNYfaLH7BE2W4Clyu8UOV6DqM3yFzxhhkB3AQFAeSYRMjAzLjAuMTEzLjc6NTE4MjATWzIwMDE6ZGI4Ojo3XTo1MTgyMEB6AQE",
+      "expected": {
+        "name": "Home",
+        "hostname": "home.example.org",
+        "username": "user",
+        "password": "pass",
+        "upstream_protocol": "http3",
+        "addresses": [],
+        "p2p": {
+          "enabled": true,
+          "key": "CzBVep/E6Q4zWH2ix+wRNluApcrvFDleg6jN8hc8YYY=",
+          "mask": true,
+          "rendezvous": [],
+          "known_addresses": [
+            "203.0.113.7:51820",
+            "[2001:db8::7]:51820"
+          ],
+          "separate_service_keys": true
+        }
+      }
+    },
+    {
+      "name": "mask_and_service_keys_omitted",
+      "note": "Without 0x77 and 0x7A both are true",
+      "link": "tt://?AAJyUAwESG9tZQEQaG9tZS5leGFtcGxlLm9yZwUEdXNlcgYEcGFzcwkBAkB1AQFAdiALMFV6n8TpDjNYfaLH7BE2W4Clyu8UOV6DqM3yFzxhhkB4Iw8xOTIuMC4yLjEwOjM0NzgSMTk4LjUxLjEwMC4yMDozNDc4",
+      "expected": {
+        "name": "Home",
+        "hostname": "home.example.org",
+        "username": "user",
+        "password": "pass",
+        "upstream_protocol": "http3",
+        "addresses": [],
+        "p2p": {
+          "enabled": true,
+          "key": "CzBVep/E6Q4zWH2ix+wRNluApcrvFDleg6jN8hc8YYY=",
+          "mask": true,
+          "rendezvous": [
+            "192.0.2.10:3478",
+            "198.51.100.20:3478"
+          ],
+          "known_addresses": [],
+          "separate_service_keys": true
+        }
+      }
+    }
+  ],
+  "invalid": [
+    {
+      "name": "home_in_version_1",
+      "reason": "0x75 only with version 0x3250",
+      "link": "tt://?AAEBDARIb21lARBob21lLmV4YW1wbGUub3JnAg0xOTIuMC4yLjE6NDQzBQR1c2VyBgRwYXNzCQECQHUBAUB2IAswVXqfxOkOM1h9osfsETZbgKXK7xQ5XoOozfIXPGGGQHcBAUB4Iw8xOTIuMC4yLjEwOjM0NzgSMTk4LjUxLjEwMC4yMDozNDc4QHoBAQ"
+    },
+    {
+      "name": "home_in_version_2",
+      "reason": "0x75 only with version 0x3250",
+      "link": "tt://?AAECDARIb21lARBob21lLmV4YW1wbGUub3JnAg0xOTIuMC4yLjE6NDQzBQR1c2VyBgRwYXNzCQECQHUBAUB2IAswVXqfxOkOM1h9osfsETZbgKXK7xQ5XoOozfIXPGGGQHcBAUB4Iw8xOTIuMC4yLjEwOjM0NzgSMTk4LjUxLjEwMC4yMDozNDc4QHoBAQ"
+    },
+    {
+      "name": "home_without_version",
+      "reason": "0x75 only with version 0x3250",
+      "link": "tt://?DARIb21lARBob21lLmV4YW1wbGUub3JnAg0xOTIuMC4yLjE6NDQzBQR1c2VyBgRwYXNzCQECQHUBAUB2IAswVXqfxOkOM1h9osfsETZbgKXK7xQ5XoOozfIXPGGGQHcBAUB4Iw8xOTIuMC4yLjEwOjM0NzgSMTk4LjUxLjEwMC4yMDozNDc4QHoBAQ"
+    },
+    {
+      "name": "version_3",
+      "reason": "Version 3 belongs to the upstream, we do not know it",
+      "link": "tt://?AAEDDARIb21lARBob21lLmV4YW1wbGUub3JnAg0xOTIuMC4yLjE6NDQzBQR1c2VyBgRwYXNzCQEC"
+    },
+    {
+      "name": "version_3_home",
+      "reason": "Version 3 belongs to the upstream, we do not know it",
+      "link": "tt://?AAEDDARIb21lARBob21lLmV4YW1wbGUub3JnBQR1c2VyBgRwYXNzCQECQHUBAUB2IAswVXqfxOkOM1h9osfsETZbgKXK7xQ5XoOozfIXPGGGQHcBAUB4Iw8xOTIuMC4yLjEwOjM0NzgSMTk4LjUxLjEwMC4yMDozNDc4QHoBAQ"
+    },
+    {
+      "name": "version_0xCA7_home",
+      "reason": "Only 0x3250",
+      "link": "tt://?AAJMpwwESG9tZQEQaG9tZS5leGFtcGxlLm9yZwUEdXNlcgYEcGFzcwkBAkB1AQFAdiALMFV6n8TpDjNYfaLH7BE2W4Clyu8UOV6DqM3yFzxhhkB3AQFAeCMPMTkyLjAuMi4xMDozNDc4EjE5OC41MS4xMDAuMjA6MzQ3OEB6AQE"
+    },
+    {
+      "name": "version_0x3251_home",
+      "reason": "Only 0x3250",
+      "link": "tt://?AAJyUQwESG9tZQEQaG9tZS5leGFtcGxlLm9yZwUEdXNlcgYEcGFzcwkBAkB1AQFAdiALMFV6n8TpDjNYfaLH7BE2W4Clyu8UOV6DqM3yFzxhhkB3AQFAeCMPMTkyLjAuMi4xMDozNDc4EjE5OC41MS4xMDAuMjA6MzQ3OEB6AQE"
+    },
+    {
+      "name": "home_version_without_home",
+      "reason": "0x3250 only with 0x75",
+      "link": "tt://?AAJyUAwESG9tZQEQaG9tZS5leGFtcGxlLm9yZwINMTkyLjAuMi4xOjQ0MwUEdXNlcgYEcGFzcwkBAg"
+    },
+    {
+      "name": "home_disabled",
+      "reason": "0x75 = 0 makes no sense in a link",
+      "link": "tt://?AAJyUAwESG9tZQEQaG9tZS5leGFtcGxlLm9yZwUEdXNlcgYEcGFzcwkBAkB1AQBAdiALMFV6n8TpDjNYfaLH7BE2W4Clyu8UOV6DqM3yFzxhhkB3AQFAeCMPMTkyLjAuMi4xMDozNDc4EjE5OC41MS4xMDAuMjA6MzQ3OEB6AQE"
+    },
+    {
+      "name": "short_key",
+      "reason": "0x76 is 32 bytes",
+      "link": "tt://?AAJyUAwESG9tZQEQaG9tZS5leGFtcGxlLm9yZwUEdXNlcgYEcGFzcwkBAkB1AQFAdh8wVXqfxOkOM1h9osfsETZbgKXK7xQ5XoOozfIXPGGGQHcBAUB4Iw8xOTIuMC4yLjEwOjM0NzgSMTk4LjUxLjEwMC4yMDozNDc4QHoBAQ"
+    },
+    {
+      "name": "uniform_key",
+      "reason": "The engine rejects weak keys",
+      "link": "tt://?AAJyUAwESG9tZQEQaG9tZS5leGFtcGxlLm9yZwUEdXNlcgYEcGFzcwkBAkB1AQFAdiAHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHB0B3AQFAeCMPMTkyLjAuMi4xMDozNDc4EjE5OC41MS4xMDAuMjA6MzQ3OEB6AQE"
+    },
+    {
+      "name": "no_services_no_known",
+      "reason": "Nothing to start with",
+      "link": "tt://?AAJyUAwESG9tZQEQaG9tZS5leGFtcGxlLm9yZwUEdXNlcgYEcGFzcwkBAkB1AQFAdiALMFV6n8TpDjNYfaLH7BE2W4Clyu8UOV6DqM3yFzxhhkB3AQFAegEB"
+    },
+    {
+      "name": "five_services",
+      "reason": "At most 4",
+      "link": "tt://?AAJyUAwESG9tZQEQaG9tZS5leGFtcGxlLm9yZwUEdXNlcgYEcGFzcwkBAkB1AQFAdiALMFV6n8TpDjNYfaLH7BE2W4Clyu8UOV6DqM3yFzxhhkB3AQFAeEBLDjE5Mi4wLjIuMTozNDc4DjE5Mi4wLjIuMjozNDc4DjE5Mi4wLjIuMzozNDc4DjE5Mi4wLjIuNDozNDc4DjE5Mi4wLjIuNTozNDc4QHoBAQ"
+    },
+    {
+      "name": "repeated_service",
+      "reason": "No repeats",
+      "link": "tt://?AAJyUAwESG9tZQEQaG9tZS5leGFtcGxlLm9yZwUEdXNlcgYEcGFzcwkBAkB1AQFAdiALMFV6n8TpDjNYfaLH7BE2W4Clyu8UOV6DqM3yFzxhhkB3AQFAeCAPMTkyLjAuMi4xMDozNDc4DzE5Mi4wLjIuMTA6MzQ3OEB6AQE"
+    },
+    {
+      "name": "service_by_name",
+      "reason": "IP:port only",
+      "link": "tt://?AAJyUAwESG9tZQEQaG9tZS5leGFtcGxlLm9yZwUEdXNlcgYEcGFzcwkBAkB1AQFAdiALMFV6n8TpDjNYfaLH7BE2W4Clyu8UOV6DqM3yFzxhhkB3AQFAeBkYc2VydmljZS5leGFtcGxlLm9yZzozNDc4QHoBAQ"
+    },
+    {
+      "name": "service_port_0",
+      "reason": "Port 1-65535",
+      "link": "tt://?AAJyUAwESG9tZQEQaG9tZS5leGFtcGxlLm9yZwUEdXNlcgYEcGFzcwkBAkB1AQFAdiALMFV6n8TpDjNYfaLH7BE2W4Clyu8UOV6DqM3yFzxhhkB3AQFAeA0MMTkyLjAuMi4xMDowQHoBAQ"
+    },
+    {
+      "name": "two_services_one_key",
+      "reason": "0x7A = 0 means a single string",
+      "link": "tt://?AAJyUAwESG9tZQEQaG9tZS5leGFtcGxlLm9yZwUEdXNlcgYEcGFzcwkBAkB1AQFAdiALMFV6n8TpDjNYfaLH7BE2W4Clyu8UOV6DqM3yFzxhhkB3AQFAeCMPMTkyLjAuMi4xMDozNDc4EjE5OC41MS4xMDAuMjA6MzQ3OEB6AQA"
+    },
+    {
+      "name": "mask_not_bool",
+      "reason": "0x77 is 0 or 1",
+      "link": "tt://?AAJyUAwESG9tZQEQaG9tZS5leGFtcGxlLm9yZwUEdXNlcgYEcGFzcwkBAkB1AQFAdiALMFV6n8TpDjNYfaLH7BE2W4Clyu8UOV6DqM3yFzxhhkB3AQJAeBAPMTkyLjAuMi4xMDozNDc4"
+    }
+  ]
+}

@@ -1,5 +1,4 @@
 import 'package:drift/drift.dart';
-import 'package:trusttunnel/data/database/app_database.dart' as db;
 import 'package:trusttunnel/data/database/migrations/migrations.dart';
 import 'package:trusttunnel/data/database/secret_column.dart';
 
@@ -16,11 +15,10 @@ class MigrationsV14 implements Migrations {
 
   @override
   Future<void> migrate(GeneratedDatabase database, Migrator m) async {
-    final appDatabase = database as db.AppDatabase;
     if (!SecretColumn.ready) return;
 
     for (final MapEntry(key: table, value: columns) in _columns.entries) {
-      final rows = await appDatabase.customSelect('SELECT id, ${columns.join(', ')} FROM $table').get();
+      final rows = await database.customSelect('SELECT id, ${columns.join(', ')} FROM $table').get();
       for (final row in rows) {
         final updates = <String, String>{};
         for (final column in columns) {
@@ -30,7 +28,7 @@ class MigrationsV14 implements Migrations {
           }
         }
         if (updates.isEmpty) continue;
-        await appDatabase.customStatement(
+        await database.customStatement(
           'UPDATE $table SET ${updates.keys.map((c) => '$c = ?').join(', ')} WHERE id = ?',
           [...updates.values, row.read<int>('id')],
         );

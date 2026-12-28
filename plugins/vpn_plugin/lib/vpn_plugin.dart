@@ -6,10 +6,13 @@ import 'package:shared_preferences/shared_preferences.dart';
 import 'package:vpn_plugin/data/logs_reader.dart';
 import 'package:vpn_plugin/domain/configuration_codec.dart';
 import 'package:vpn_plugin/domain/query_log_encoder.dart';
+import 'package:vpn_plugin/models/chain_hop_event.dart';
 import 'package:vpn_plugin/models/configuration.dart';
 import 'package:vpn_plugin/models/connect_failure.dart';
+import 'package:vpn_plugin/models/endpoint_address.dart';
 import 'package:vpn_plugin/models/logs/log_record.dart';
 import 'package:vpn_plugin/models/net_diagnostic.dart';
+import 'package:vpn_plugin/models/p2p_address.dart';
 import 'package:vpn_plugin/models/query_log_row.dart';
 import 'package:vpn_plugin/models/tunnel_ping.dart';
 import 'package:vpn_plugin/platform_api.g.dart';
@@ -30,6 +33,19 @@ abstract class VpnPlugin {
   /// Throws a [PlatformException] if the VPN service fails to start.
   /// {@endtemplate}
   Future<void> start({required Configuration configuration});
+
+  /// Starts a two-hop VPN chain: [firstConfiguration] runs without a TUN and
+  /// exposes a loopback SOCKS5 proxy; [configuration] holds the TUN and reaches
+  /// its server through that proxy.
+  ///
+  /// [firstHopAddresses] lists any extra numeric IPs of the first hop (e.g.
+  /// resolved from its hostname before starting) so desktop routes exempt them
+  /// from the second hop's TUN.
+  Future<void> startChain({
+    required Configuration firstConfiguration,
+    required Configuration configuration,
+    List<String> firstHopAddresses = const [],
+  });
 
   /// {@template vpn_plugin_stop}
   /// Stops the active VPN connection.
@@ -95,11 +111,31 @@ abstract class VpnPlugin {
   /// 1.5.9.5). Live only; empty where the platform has no such record.
   abstract final Stream<int> tunnelPings;
 
+  /// The IP where the server given by name was reached with the right
+  /// certificate, once per connect (our engine build of 1.6). Live only.
+  abstract final Stream<String> endpointAddresses;
+
+  /// The `"IP:port"` / `"[IPv6]:port"` where the home server (P2P) answered
+  /// after certificate verification (`VPN_EVENT_P2P_ADDRESS`). Live only.
+  /// Never write this value to logs or problem reports.
+  abstract final Stream<String> p2pAddresses;
+
+  /// Per-hop state changes when running a two-hop chain (hop 1 = first server,
+  /// hop 2 = exit server with TUN). Live only.
+  abstract final Stream<ChainHopState> hopStates;
+
+  /// Per-hop connection failures when running a two-hop chain (hop 1 or hop 2).
+  /// Emitted right before the [hopStates] transition it explains. Live only.
+  abstract final Stream<ChainHopFailure> hopFailures;
+
   Future<List<LogRecord>> exportLogsFor(List<String> paths);
 
   Future<List<String>> fetchLogsPath();
 
   Future<void> clearLogs();
+
+  /// Active loopback SOCKS5 proxy for app-internal HTTP requests while VPN is connected.
+  Future<AppProxyInfo?> getAppProxyInfo();
 }
 
 /// {@template vpn_plugin_impl}
@@ -115,16 +151,26 @@ class VpnPluginImpl implements VpnPlugin {
   /// primarily useful for testing.
   /// {@endtemplate}
   VpnPluginImpl({
+    IVpnManager? api,
     EventChannel? channel,
     EventChannel? logChannel,
-  }) : _api = IVpnManager(),
+    EventChannel? failureChannel,
+    EventChannel? diagnosticChannel,
+    EventChannel? pingChannel,
+    EventChannel? addressChannel,
+    EventChannel? p2pAddressChannel,
+    EventChannel? hopChannel,
+  }) : _api = api ?? IVpnManager(),
        _logsReader = LogsReader(),
        _codec = const ConfigurationCodec(),
        _vpnChannel = channel ?? const EventChannel('vpn_plugin_event_channel'),
        _queryLogChannel = logChannel ?? const EventChannel('vpn_plugin_event_channel_query_log'),
-       _failureChannel = const EventChannel('vpn_plugin_event_channel_failures'),
-       _diagnosticChannel = const EventChannel('vpn_plugin_event_channel_diagnostics'),
-       _pingChannel = const EventChannel('vpn_plugin_event_channel_pings');
+       _failureChannel = failureChannel ?? const EventChannel('vpn_plugin_event_channel_failures'),
+       _diagnosticChannel = diagnosticChannel ?? const EventChannel('vpn_plugin_event_channel_diagnostics'),
+       _pingChannel = pingChannel ?? const EventChannel('vpn_plugin_event_channel_pings'),
+       _addressChannel = addressChannel ?? const EventChannel('vpn_plugin_event_channel_addresses'),
+       _p2pAddressChannel = p2pAddressChannel ?? const EventChannel('vpn_plugin_event_channel_p2p_addresses'),
+       _hopChannel = hopChannel ?? const EventChannel('vpn_plugin_event_channel_hops');
 
   final ConfigurationCodec _codec;
   final IVpnManager _api;
@@ -133,11 +179,25 @@ class VpnPluginImpl implements VpnPlugin {
   final EventChannel _failureChannel;
   final EventChannel _diagnosticChannel;
   final EventChannel _pingChannel;
+  final EventChannel _addressChannel;
+  final EventChannel _p2pAddressChannel;
+  final EventChannel _hopChannel;
   final LogsReader _logsReader;
   SharedPreferences? _storage;
 
   @override
   Future<VpnManagerState> getCurrentState() => _api.getCurrentState();
+
+  @override
+  Future<AppProxyInfo?> getAppProxyInfo() async {
+    try {
+      return await _api.getAppProxyInfo();
+    } on PlatformException {
+      return null;
+    } on MissingPluginException {
+      return null;
+    }
+  }
 
   final _logEncoder = QueryLogEncoder();
 
@@ -146,6 +206,21 @@ class VpnPluginImpl implements VpnPlugin {
   Future<void> start({required Configuration configuration}) {
     final config = _codec.encode(configuration);
     return _api.start(config: config);
+  }
+
+  @override
+  Future<void> startChain({
+    required Configuration firstConfiguration,
+    required Configuration configuration,
+    List<String> firstHopAddresses = const [],
+  }) {
+    final firstConfig = _codec.encoder.encodeFirstHop(firstConfiguration);
+    final config = _codec.encoder.encodeSecondHop(configuration);
+    return _api.startChain(
+      firstConfig: firstConfig,
+      config: config,
+      firstHopAddresses: firstHopAddresses,
+    );
   }
 
   /// {@macro vpn_plugin_update_configuration}
@@ -203,6 +278,39 @@ class VpnPluginImpl implements VpnPlugin {
           .map(TunnelPing.fromValue)
           .where((ms) => ms != null)
           .cast<int>();
+
+  @override
+  late final Stream<String> endpointAddresses =
+      _addressChannel
+          .receiveBroadcastStream()
+          // No handler on this platform (MissingPluginException): no addresses.
+          .handleError((Object _) {})
+          .map(EndpointAddress.ipOf)
+          .where((ip) => ip != null)
+          .cast<String>();
+
+  @override
+  late final Stream<String> p2pAddresses =
+      _p2pAddressChannel
+          .receiveBroadcastStream()
+          // No handler on this platform (MissingPluginException): no addresses.
+          .handleError((Object _) {})
+          .map(P2pAddress.parse)
+          .where((addr) => addr != null)
+          .cast<String>();
+
+  late final Stream<Object?> _hopEvents = _hopChannel
+      .receiveBroadcastStream()
+      // No handler on this platform (MissingPluginException): no hop events.
+      .handleError((Object _) {});
+
+  @override
+  late final Stream<ChainHopState> hopStates =
+      _hopEvents.map(ChainHopState.fromRaw).where((e) => e != null).cast<ChainHopState>();
+
+  @override
+  late final Stream<ChainHopFailure> hopFailures =
+      _hopEvents.map(ChainHopFailure.fromRaw).where((e) => e != null).cast<ChainHopFailure>();
 
   /// Converts raw platform-specific state values to [VpnManagerState] enum values.
   static VpnManagerState _mapNativeToState(dynamic raw) {

@@ -14,6 +14,7 @@
 
 #include "physical_net.h"
 
+#include <algorithm>
 #include <climits>
 #include <cstring>
 #include <memory>
@@ -270,6 +271,9 @@ void Pipe(SOCKET a, SOCKET b) {
 
 /** Serves one relay client: header, pinned connect, pipe. */
 void ServeClient(SOCKET client, std::string token) {
+    DWORD timeout_ms = 5000;
+    setsockopt(client, SOL_SOCKET, SO_RCVTIMEO, reinterpret_cast<const char*>(&timeout_ms), sizeof(timeout_ms));
+
     std::string header;
     char c;
     while (header.size() < kMaxHeader && recv(client, &c, 1, 0) == 1 && c != '\n') header += c;
@@ -278,10 +282,18 @@ void ServeClient(SOCKET client, std::string token) {
     std::string got_token, ip;
     int port = 0;
     fields >> got_token >> ip >> port;
-    if (got_token != token || ip.empty() || port <= 0 || port > 65535) {
+    unsigned char diff = got_token.size() == token.size() ? 0 : 1;
+    const size_t n = (std::min)(got_token.size(), token.size());
+    for (size_t i = 0; i < n; ++i) {
+        diff |= static_cast<unsigned char>(got_token[i]) ^ static_cast<unsigned char>(token[i]);
+    }
+    if (diff != 0 || token.empty() || ip.empty() || port <= 0 || port > 65535) {
         closesocket(client);
         return;
     }
+
+    DWORD no_timeout = 0;
+    setsockopt(client, SOL_SOCKET, SO_RCVTIMEO, reinterpret_cast<const char*>(&no_timeout), sizeof(no_timeout));
 
     std::string outcome;
     SOCKET remote = ConnectPhysical(ip, port, kRelayConnectTimeoutMs, &outcome);

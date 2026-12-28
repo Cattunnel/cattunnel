@@ -46,9 +46,14 @@ class _ServersCardState extends State<ServersCard> {
     final ping = ServerLatencyScope.of(context).resultFor(widget.server.id);
     final vpnManagerState = _pickedServer?.id == widget.server.id ? _vpnStatus : VpnState.disconnected;
 
-    final baseSubtitle = widget.server.serverData.subscriptionOverride
-        ? '${widget.server.serverData.ipAddress} · ${context.ln.subscriptionDifferent}'
-        : widget.server.serverData.ipAddress;
+    final data = widget.server.serverData;
+    final baseSubtitle = data.isP2p
+        ? context.ln.homeStatusConnectedSub
+        : data.missingFromSubscription
+        ? '${data.ipAddress} · ${context.ln.subscriptionServerGone}'
+        : data.subscriptionOverride
+        ? '${data.ipAddress} · ${context.ln.subscriptionDifferent}'
+        : data.ipAddress;
 
     return CustomListTileSeparated(
       title: widget.server.serverData.name,

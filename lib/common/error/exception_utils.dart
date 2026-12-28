@@ -1,4 +1,5 @@
 import 'package:flutter/services.dart';
+import 'package:trusttunnel/common/error/exception_strings.dart';
 import 'package:trusttunnel/common/error/model/enum/presentation_exception_code.dart';
 import 'package:trusttunnel/common/error/model/enum/presentation_field_exception_code.dart';
 import 'package:trusttunnel/common/error/model/enum/presentation_field_name.dart';
@@ -10,61 +11,11 @@ import 'package:trusttunnel/common/localization/generated/l10n.dart';
 import 'package:vpn_plugin/platform_api.g.dart';
 
 abstract class ExceptionUtils {
-  static String getBaseExceptionString(PresentationExceptionCode code, AppLocalizations ln) => switch (code) {
-    PresentationExceptionCode.unknown => ln.unknownError,
-    PresentationExceptionCode.notFound => throw UnimplementedError('Text for not found error is not implemented'),
-  };
+  static String getBaseExceptionString(PresentationExceptionCode code, AppLocalizations ln) =>
+      ExceptionStrings.getBaseExceptionString(code, ln);
 
-  static String getFieldExceptionString(PresentationField field, AppLocalizations ln) => switch (field.code) {
-    PresentationFieldExceptionCode.alreadyExists
-        when (field.fieldName == PresentationFieldName.serverName ||
-            field.fieldName == PresentationFieldName.profileName) =>
-      ln.nameAlreadyExistError,
-    PresentationFieldExceptionCode.fieldWrongValue when field.fieldName == PresentationFieldName.ipAddress =>
-      ln.ipAddressWrongFieldError,
-    PresentationFieldExceptionCode.fieldWrongValue when field.fieldName == PresentationFieldName.domain =>
-      ln.domainWrongFieldError,
-    PresentationFieldExceptionCode.fieldWrongValue when field.fieldName == PresentationFieldName.sni =>
-      ln.customSniWrongFieldError,
-    PresentationFieldExceptionCode.fieldWrongValue when field.fieldName == PresentationFieldName.dnsServers =>
-      ln.dnsServersWrongFieldError,
-    PresentationFieldExceptionCode.fieldWrongValue when field.fieldName == PresentationFieldName.antiDpiDesync =>
-      ln.antiDpiDesyncWrongFieldError,
-    PresentationFieldExceptionCode.fieldWrongValue when field.fieldName == PresentationFieldName.rotationAddresses =>
-      ln.rotationAddressError,
-    PresentationFieldExceptionCode.fieldWrongValue when field.fieldName == PresentationFieldName.rotationTerm =>
-      ln.rotationTermError,
-    PresentationFieldExceptionCode.fieldWrongValue when field.fieldName == PresentationFieldName.cattail =>
-      ln.cattailWrong,
-    PresentationFieldExceptionCode.fieldWrongValue when field.fieldName == PresentationFieldName.expertSettings =>
-      ln.expertSettingsWrong,
-    PresentationFieldExceptionCode.outOfBounds when field.fieldName == PresentationFieldName.expertSettings =>
-      ln.expertSettingsWrong,
-    PresentationFieldExceptionCode.fieldRequired when field.fieldName == PresentationFieldName.antiDpiDesync =>
-      ln.antiDpiDesyncRequired,
-    PresentationFieldExceptionCode.fieldWrongValue when field.fieldName == PresentationFieldName.url =>
-      ln.urlWrongFieldError,
-    PresentationFieldExceptionCode.fieldWrongValue when field.fieldName == PresentationFieldName.clientRandom =>
-      ln.tlsWrongFieldError,
-    PresentationFieldExceptionCode.fieldWrongValue when field.fieldName == PresentationFieldName.clientRandomMask =>
-      ln.tlsWrongMaskError,
-    PresentationFieldExceptionCode.fieldWrongValue when field.fieldName == PresentationFieldName.clientRandomValue =>
-      ln.tlsWrongValueError,
-    PresentationFieldExceptionCode.fieldRequired
-        when field.fieldName == PresentationFieldName.userName ||
-            field.fieldName == PresentationFieldName.ipAddress ||
-            field.fieldName == PresentationFieldName.domain ||
-            field.fieldName == PresentationFieldName.dnsServers ||
-            field.fieldName == PresentationFieldName.password ||
-            field.fieldName == PresentationFieldName.serverName ||
-            field.fieldName == PresentationFieldName.profileName ||
-            field.fieldName == PresentationFieldName.rule ||
-            field.fieldName == PresentationFieldName.url =>
-      ln.pleaseFillField,
-    PresentationFieldExceptionCode.outOfBounds when field.fieldName == PresentationFieldName.clientRandom =>
-      ln.tlsOutOfBoundsError,
-    _ => throw Exception('Localization missed: code = ${field.code} fieldName = ${field.fieldName}'),
-  };
+  static String getFieldExceptionString(PresentationField field, AppLocalizations ln) =>
+      ExceptionStrings.getFieldExceptionString(field.code, field.fieldName, ln);
 
   static PresentationExceptionCode toPresentationExceptionCode(PlatformErrorCode errorType) => switch (errorType) {
     PlatformErrorCode.unknown => PresentationExceptionCode.unknown,

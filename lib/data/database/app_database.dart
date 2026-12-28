@@ -12,6 +12,10 @@ import 'package:trusttunnel/data/database/migrations/migrations_v18.dart';
 import 'package:trusttunnel/data/database/migrations/migrations_v19.dart';
 import 'package:trusttunnel/data/database/migrations/migrations_v2.dart';
 import 'package:trusttunnel/data/database/migrations/migrations_v20.dart';
+import 'package:trusttunnel/data/database/migrations/migrations_v21.dart';
+import 'package:trusttunnel/data/database/migrations/migrations_v22.dart';
+import 'package:trusttunnel/data/database/migrations/migrations_v23.dart';
+import 'package:trusttunnel/data/database/migrations/migrations_v24.dart';
 import 'package:trusttunnel/data/database/migrations/migrations_v3.dart';
 import 'package:trusttunnel/data/database/migrations/migrations_v4.dart';
 import 'package:trusttunnel/data/database/migrations/migrations_v5.dart';
@@ -22,6 +26,9 @@ import 'package:trusttunnel/data/database/migrations/migrations_v9.dart';
 import 'package:trusttunnel/data/database/rotation_addresses_column.dart';
 import 'package:trusttunnel/data/database/secret_column.dart';
 import 'package:trusttunnel/data/database/sni_pool_column.dart';
+import 'package:trusttunnel/data/database/string_list_column.dart';
+import 'package:trusttunnel/data/database/transport_tuning_column.dart';
+import 'package:vpn_plugin/domain/xmux_settings.dart';
 
 import 'connection.dart' as impl;
 
@@ -46,7 +53,7 @@ class AppDatabase extends _$AppDatabase {
   AppDatabase.inMemory(super.e);
 
   @override
-  int get schemaVersion => 20;
+  int get schemaVersion => 24;
 
   @override
   MigrationStrategy get migration => MigrationStrategy(
@@ -197,6 +204,18 @@ class AppDatabase extends _$AppDatabase {
       }
       if (from < 20) {
         await _runMigrationStep('v20', () => const MigrationsV20().migrate(this, m));
+      }
+      if (from < 21) {
+        await _runMigrationStep('v21', () => const MigrationsV21().migrate(this, m));
+      }
+      if (from < 22) {
+        await _runMigrationStep('v22', () => const MigrationsV22().migrate(this, m));
+      }
+      if (from < 23) {
+        await _runMigrationStep('v23', () => const MigrationsV23().migrate(this, m));
+      }
+      if (from < 24) {
+        await _runMigrationStep('v24', () => const MigrationsV24().migrate(this, m));
       }
     },
   );

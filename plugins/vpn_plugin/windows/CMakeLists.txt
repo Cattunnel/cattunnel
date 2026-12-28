@@ -22,8 +22,11 @@ list(APPEND PLUGIN_SOURCES
   "background_worker.cpp"
   "background_worker.h"
   "../common/cli_output.h"
+  "../common/client_chain.h"
   "cli_process.cpp"
   "physical_net.cpp"
+  "switch_guard.cpp"
+  "switch_guard.h"
   "cli_process.h"
   "runner/platform_api.g.cpp"
   "runner/platform_api.g.h"
@@ -61,7 +64,7 @@ target_include_directories(${PLUGIN_NAME} INTERFACE
 target_include_directories(${PLUGIN_NAME} PRIVATE
   "${CMAKE_CURRENT_SOURCE_DIR}/../common")
 target_link_libraries(${PLUGIN_NAME} PRIVATE flutter flutter_wrapper_plugin)
-target_link_libraries(${PLUGIN_NAME} PRIVATE Shell32 Ole32 Ws2_32 Iphlpapi Bcrypt)
+target_link_libraries(${PLUGIN_NAME} PRIVATE Shell32 Ole32 Ws2_32 Iphlpapi Bcrypt Fwpuclnt)
 
 # === TrustTunnel CLI client (the VPN engine, run as a child process) ===
 # Same engine version as Android: ENGINE_VERSION in the repo root, and the
@@ -142,7 +145,7 @@ set(gtest_force_shared_crt ON CACHE BOOL "" FORCE)
 set(INSTALL_GTEST OFF CACHE BOOL "Disable installation of googletest" FORCE)
 FetchContent_MakeAvailable(googletest)
 
-add_executable(${TEST_RUNNER} ../common/test/cli_output_test.cpp)
+add_executable(${TEST_RUNNER} ../common/test/cli_output_test.cpp ../common/test/client_chain_test.cpp)
 apply_standard_settings(${TEST_RUNNER})
 target_include_directories(${TEST_RUNNER} PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/../common")
 target_link_libraries(${TEST_RUNNER} PRIVATE gtest_main)

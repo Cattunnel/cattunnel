@@ -3,13 +3,18 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:trusttunnel/common/extensions/context_extensions.dart';
 import 'package:trusttunnel/common/localization/localization.dart';
+import 'package:trusttunnel/data/model/active_target.dart';
 import 'package:trusttunnel/data/model/server.dart';
 import 'package:trusttunnel/data/model/server_data.dart';
+import 'package:trusttunnel/data/model/vpn_state.dart';
 import 'package:trusttunnel/feature/server/servers/widget/scope/servers_scope.dart';
 import 'package:trusttunnel/feature/settings/networks/widgets/network_check_screen.dart';
 import 'package:trusttunnel/feature/vpn/domain/network_fingerprint.dart';
 import 'package:trusttunnel/feature/vpn/domain/network_name.dart';
 import 'package:trusttunnel/feature/vpn/domain/networks_memory.dart';
+import 'package:trusttunnel/feature/vpn/widgets/auto_failover_scope.dart';
+import 'package:trusttunnel/feature/vpn/widgets/connection_diagnosis_dialog.dart';
+import 'package:trusttunnel/feature/vpn/widgets/vpn_scope.dart';
 import 'package:trusttunnel/widgets/custom_alert_dialog.dart';
 import 'package:trusttunnel/widgets/custom_app_bar.dart';
 import 'package:trusttunnel/widgets/scaffold_wrapper.dart';
@@ -59,6 +64,35 @@ class _NetworksScreenState extends State<NetworksScreen> {
     setState(() => _networks = networks);
   }
 
+  Future<void> _checkCurrentConnection() async {
+    final vpn = VpnScope.vpnControllerOf(context, listen: false);
+    if (vpn.state != VpnState.disconnected) {
+      context.showInfoSnackBar(message: context.ln.networkCheckStopVpn);
+      return;
+    }
+    final scope = ServersScope.controllerOf(context, listen: false);
+    final activeTarget = scope.activeTarget;
+    final server = switch (activeTarget) {
+      OrdinaryServerTarget(:final server) => server,
+      HomeServerTarget(:final server) => server,
+      ChainTarget(:final firstServer, :final secondServer) => firstServer ?? secondServer,
+      null => scope.selectedServer,
+    };
+    if (server == null) {
+      context.showInfoSnackBar(message: context.ln.networkCheckNoServers);
+      return;
+    }
+    await ConnectionDiagnosisDialog.show(
+      context,
+      server: server,
+      target: activeTarget,
+      otherServers: activeTarget is OrdinaryServerTarget
+          ? scope.servers.where((other) => AutoFailoverScope.canUseAsAlternative(server, other)).toList()
+          : const [],
+    );
+    if (mounted) await _load();
+  }
+
   @override
   Widget build(BuildContext context) => ScaffoldWrapper(
     child: Scaffold(
@@ -66,10 +100,18 @@ class _NetworksScreenState extends State<NetworksScreen> {
       body: ListView(
         children: [
           ListTile(
-            title: Text(context.ln.networkCheckTitle),
+            key: const ValueKey('networks-check-connection'),
+            title: Text(context.ln.networksCheckConnection),
+            trailing: const Icon(Icons.chevron_right),
+            onTap: _checkCurrentConnection,
+          ),
+          ListTile(
+            key: const ValueKey('networks-check-all-servers'),
+            title: Text(context.ln.networksCheckAllServers),
             trailing: const Icon(Icons.chevron_right),
             onTap: () => context.push(const NetworkCheckScreen()),
           ),
+          const Divider(height: 1),
           if (_networks.isEmpty)
             Padding(
               padding: const EdgeInsets.all(24),
@@ -124,6 +166,24 @@ class _NetworksScreenState extends State<NetworksScreen> {
             const SizedBox(height: 8),
             Text(
               '${servers[serverId]?.serverData.name ?? ln.networksDetailsGoneServer}: ${ln.networksBypassFailedToday}',
+            ),
+          ],
+          for (final entry in network.reasonByServer.entries) ...[
+            const SizedBox(height: 8),
+            Text(
+              ln.networksDetailsServerReason(
+                servers[entry.key]?.serverData.name ?? ln.networksDetailsGoneServer,
+                _NetworkTile._reasonLabel(dialogContext, entry.value),
+              ),
+            ),
+          ],
+          for (final entry in network.sniByServer.entries) ...[
+            const SizedBox(height: 8),
+            Text(
+              ln.networksDetailsServerSni(
+                servers[entry.key]?.serverData.name ?? ln.networksDetailsGoneServer,
+                entry.value,
+              ),
             ),
           ],
           for (final entry in network.modeByServer.entries) ...[
@@ -280,12 +340,29 @@ class _NetworkTile extends StatelessWidget {
     } else if (network.modes.isNotEmpty) {
       facts.add(context.ln.networksModes(network.modes.join(', ')));
     }
+    if (network.reasonByServer.isNotEmpty) {
+      final reasons = network.reasonByServer.values.map((r) => _reasonLabel(context, r)).toSet();
+      facts.add(reasons.join(', '));
+    }
     if (facts.isEmpty) {
       return networkKindName(context.ln, network.kind);
     }
 
     return facts.join('\n');
   }
+
+  static String _reasonLabel(BuildContext context, String reason) => switch (reason) {
+    'dns_silent' => context.ln.networksReasonDnsSilent,
+    'dns_lying' => context.ln.networksReasonDnsLying,
+    'port_blocked' => context.ln.networksReasonPortBlocked,
+    'tls_blocked' => context.ln.networksReasonTlsBlocked,
+    'sni_blocked' => context.ln.networksReasonSniBlocked,
+    'cut_after_bytes' => context.ln.networksReasonCutAfterBytes,
+    'udp_blocked' => context.ln.networksReasonUdpBlocked,
+    'address_blocked' => context.ln.networksReasonAddressBlocked,
+    'address_frozen' => context.ln.networksReasonAddressFrozen,
+    _ => reason,
+  };
 
   static String _date(DateTime date) =>
       '${date.day.toString().padLeft(2, '0')}.${date.month.toString().padLeft(2, '0')}';

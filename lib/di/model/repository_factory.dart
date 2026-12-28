@@ -1,5 +1,7 @@
+import 'package:trusttunnel/data/repository/active_target_repository.dart';
 import 'package:trusttunnel/data/repository/app_split_settings_repository.dart';
 import 'package:trusttunnel/data/repository/auto_connect_on_launch_settings_repository.dart';
+import 'package:trusttunnel/data/repository/chain_repository.dart';
 import 'package:trusttunnel/data/repository/connection_notifications_settings_repository.dart';
 import 'package:trusttunnel/data/repository/deep_link_repository.dart';
 import 'package:trusttunnel/data/repository/export_logs_repository.dart';
@@ -10,6 +12,7 @@ import 'package:trusttunnel/data/repository/mtu_settings_repository.dart';
 import 'package:trusttunnel/data/repository/open_main_window_on_login_repository.dart';
 import 'package:trusttunnel/data/repository/routing_repository.dart';
 import 'package:trusttunnel/data/repository/ru_services_settings_repository.dart';
+import 'package:trusttunnel/data/repository/server_p2p_repository.dart';
 import 'package:trusttunnel/data/repository/server_repository.dart';
 import 'package:trusttunnel/data/repository/server_sort_preference_repository.dart';
 import 'package:trusttunnel/data/repository/server_test_timeout_repository.dart';
@@ -20,6 +23,12 @@ import 'package:trusttunnel/di/model/dependency_factory.dart';
 
 abstract class RepositoryFactory {
   ServerRepository get serverRepository;
+
+  ChainRepository get chainRepository;
+
+  ServerP2pRepository get serverP2pRepository;
+
+  ActiveTargetRepository get activeTargetRepository;
 
   SettingsRepository get settingsRepository;
 
@@ -65,6 +74,12 @@ class RepositoryFactoryImpl implements RepositoryFactory {
 
   ServerRepository? _serverRepository;
 
+  ChainRepository? _chainRepository;
+
+  ServerP2pRepository? _serverP2pRepository;
+
+  ActiveTargetRepository? _activeTargetRepository;
+
   SettingsRepository? _settingsRepository;
 
   RoutingRepository? _routingRepository;
@@ -106,6 +121,23 @@ class RepositoryFactoryImpl implements RepositoryFactory {
   );
 
   @override
+  ChainRepository get chainRepository => _chainRepository ??= ChainRepositoryImpl(
+    chainDataSource: _dependencyFactory.chainDataSource,
+  );
+
+  @override
+  ServerP2pRepository get serverP2pRepository => _serverP2pRepository ??= ServerP2pRepositoryImpl(
+    dataSource: _dependencyFactory.serverP2pDataSource,
+  );
+
+  @override
+  ActiveTargetRepository get activeTargetRepository => _activeTargetRepository ??= ActiveTargetRepositoryImpl(
+    serverDataSource: _dependencyFactory.serverDataSource,
+    chainDataSource: _dependencyFactory.chainDataSource,
+    autoConnectDataSource: _dependencyFactory.autoConnectOnLaunchSettingsDataSource,
+  );
+
+  @override
   SettingsRepository get settingsRepository => _settingsRepository ??= SettingsRepositoryImpl(
     settingsDataSource: _dependencyFactory.settingsDataSource,
   );
@@ -118,6 +150,8 @@ class RepositoryFactoryImpl implements RepositoryFactory {
   @override
   VpnRepository get vpnRepository => _vpnRepository ??= VpnRepositoryImpl(
     vpnDataSource: _dependencyFactory.vpnDataSource,
+    serverAddressDataSource: _dependencyFactory.serverAddressDataSource,
+    serverP2pDataSource: _dependencyFactory.serverP2pDataSource,
   );
 
   @override

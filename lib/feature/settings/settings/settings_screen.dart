@@ -90,6 +90,11 @@ class SettingsScreen extends StatelessWidget {
             ),
             const Divider(),
             CustomArrowListTile(
+              title: context.ln.protocolsHelp,
+              onTap: () => context.push(ReadmeScreen(name: 'PROTOCOLS', title: context.ln.protocolsHelp)),
+            ),
+            const Divider(),
+            CustomArrowListTile(
               title: context.ln.logs,
               onTap: () => _pushLogsScreen(context),
             ),

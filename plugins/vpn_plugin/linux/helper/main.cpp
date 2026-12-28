@@ -16,16 +16,22 @@
 #include <sys/un.h>
 #include <unistd.h>
 
+#include <arpa/inet.h>
+#include <netinet/in.h>
+
 #include <algorithm>
 #include <atomic>
 #include <cerrno>
 #include <cstdio>
 #include <cstring>
+#include <memory>
 #include <string>
 #include <thread>
 #include <vector>
 
+#include "chain_guard.h"
 #include "cli_runner.h"
+#include "client_chain.h"
 #include "config_guard.h"
 #include "physical_link.h"
 #include "system_dns.h"
@@ -33,10 +39,11 @@
 
 using json = nlohmann::json;
 using namespace cattunnel_helper;
+using vpn_plugin::ClientChain;
 
 namespace {
 
-constexpr size_t kMaxLine = 1200 * 1024;  // a config (<= 1 MiB) JSON-escaped
+constexpr size_t kMaxLine = 2400 * 1024;  // two configs of a chain (<= 1 MiB each) JSON-escaped
 constexpr int kProtocolVersion = 1;
 constexpr const char* kEngineVersion = CATTUNNEL_ENGINE_VERSION;
 
@@ -124,6 +131,26 @@ bool PeerAllowed(int fd, const Options& options) {
     return false;
 }
 
+/** A free port on 127.0.0.1, 0 on an error. */
+int FreeLoopbackPort() {
+    int fd = socket(AF_INET, SOCK_STREAM | SOCK_CLOEXEC, 0);
+    if (fd < 0) return 0;
+    sockaddr_in address{};
+    address.sin_family = AF_INET;
+    address.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+    socklen_t length = sizeof(address);
+    const bool bound = bind(fd, reinterpret_cast<sockaddr*>(&address), sizeof(address)) == 0 &&
+                       getsockname(fd, reinterpret_cast<sockaddr*>(&address), &length) == 0;
+    close(fd);
+    return bound ? ntohs(address.sin_port) : 0;
+}
+
+Paths FirstHopPaths(Paths paths) {
+    paths.config_name = "first-hop.toml";
+    if (!paths.log_file.empty()) paths.log_file += ".first-hop";
+    return paths;
+}
+
 /** Reads one line (blocking, bounded). */
 bool ReadLine(int fd, std::string* line) {
     line->clear();
@@ -167,13 +194,18 @@ void ServeProbe(int client, json request, std::string iface) {
 
 class Server {
  public:
-    explicit Server(Options options) : options_(std::move(options)), cli_(options_.paths) {}
+    explicit Server(Options options)
+        : options_(std::move(options)),
+          cli_(options_.paths),
+          first_(FirstHopPaths(options_.paths)),
+          guard_(options_.paths.state_dir + "/chain-routes") {}
 
     int Run() {
         // A helper that died mid-session left the tunnel's resolv.conf (and
         // the CLI's ip rules) behind.
         if (options_.system_dns) {
             CleanUpCliRouting();
+            guard_.Remove();
             cli_.Note(dns_.Restore());
         }
         listener_ = Listen();
@@ -182,6 +214,7 @@ class Server {
             std::vector<pollfd> fds = {{listener_, POLLIN, 0}};
             if (control_ >= 0) fds.push_back({control_, POLLIN, 0});
             if (cli_.fd() >= 0) fds.push_back({cli_.fd(), POLLIN, 0});
+            if (first_.fd() >= 0) fds.push_back({first_.fd(), POLLIN, 0});
             int ready = poll(fds.data(), fds.size(), 1000);
             if (ready < 0 && errno != EINTR) break;
 
@@ -189,26 +222,25 @@ class Server {
                 if (!(p.revents & (POLLIN | POLLHUP | POLLERR))) continue;
                 if (p.fd == listener_) Accept();
                 else if (p.fd == control_) OnControl();
-                else if (p.fd == cli_.fd()) {
-                    auto changes = cli_.ReadOutput();
-                    // Before the state it explains (waiting_recovery / disconnected).
-                    for (const auto& failure : cli_.TakeFailures()) {
-                        if (control_ >= 0) SendLine(control_, {{"event", "failure"}, {"failure", failure}});
-                    }
-                    for (const auto& diagnostic : cli_.TakeDiagnostics()) {
-                        if (control_ >= 0) SendLine(control_, {{"event", "diagnostic"}, {"diagnostic", diagnostic}});
-                    }
-                    Notify(changes);
-                }
+                else if (p.fd == cli_.fd()) OnCliOutput(cli_, cli_.ReadOutput(), ClientChain::kLastHop);
+                else if (p.fd == first_.fd()) OnCliOutput(first_, first_.ReadOutput(), ClientChain::kFirstHop);
+            }
+            if (first_.ReapIfExited()) {
+                OnCliOutput(first_, first_.TakeLastStates(), ClientChain::kFirstHop);
+                if (chain_) chain_->OnExit(ClientChain::kFirstHop);
             }
             if (cli_.ReapIfExited()) {
-                RestoreDns();
-                Notify({CliState::kDisconnected});
+                if (chain_ && chain_->active()) {
+                    OnCliOutput(cli_, cli_.TakeLastStates(), ClientChain::kLastHop);
+                    chain_->OnExit(ClientChain::kLastHop);
+                } else {
+                    RestoreDns();
+                    Notify({CliState::kDisconnected});
+                }
             }
             if (session_over_) break;
         }
-        cli_.Stop();
-        RestoreDns();
+        StopAll();
         close(listener_);
         unlink(options_.socket_path.c_str());
         return 0;
@@ -265,7 +297,7 @@ class Server {
         if (cmd == "relay" || cmd == "probe") {
             // While a tunnel is up, a connection around it is for its owner
             // only: another group member must not route around it.
-            if (cli_.running() && !IsOwner(uid)) {
+            if (Running() && !IsOwner(uid)) {
                 close(client);
                 return;
             }
@@ -324,7 +356,9 @@ class Server {
         const std::string cmd = Str(request, "cmd");
         // Another user's tunnel: they can see that it is up (state, hello),
         // but not stop it, replace it or read its log.
-        if ((cmd == "stop" || cmd == "logs" || (cmd == "start" && cli_.running())) && !IsOwner(control_uid_)) {
+        const bool is_start = cmd == "start" || cmd == "start_chain";
+        if ((cmd == "stop" || cmd == "logs" || cmd == "app_proxy" || (is_start && Running())) &&
+            !IsOwner(control_uid_)) {
             SendLine(control_, {{"ok", false}, {"error", "another user's session"}});
             return;
         }
@@ -336,7 +370,8 @@ class Server {
                 SendLine(control_, {{"ok", false}, {"error", *error}});
                 return;
             }
-            if (control_uid_ != owner_uid_) cli_.ClearRecords();
+            if (control_uid_ != owner_uid_) ClearRecords();
+            StopChain();
             auto error = cli_.Start(config, Str(request, "log_level", "info"));
             if (!error) owner_uid_ = control_uid_;
             if (!error && options_.system_dns) {
@@ -350,15 +385,28 @@ class Server {
                 }
             }
             SendLine(control_, error ? json{{"ok", false}, {"error", *error}} : json{{"ok", true}});
+        } else if (cmd == "start_chain") {
+            auto error = StartChain(request);
+            SendLine(control_, error ? json{{"ok", false}, {"error", *error}} : json{{"ok", true}});
         } else if (cmd == "stop") {
-            cli_.Stop();
-            RestoreDns();
+            StopAll();
             SendLine(control_, {{"ok", true}});
             Notify({CliState::kDisconnected});
         } else if (cmd == "state") {
-            SendLine(control_, {{"state", StateName(cli_.state())}});
+            SendLine(control_, {{"state", StateName(chain_ ? chain_->state() : cli_.state())}});
+        } else if (cmd == "app_proxy") {
+            if (auto proxy = cli_.app_proxy()) {
+                SendLine(control_, {{"ok", true},
+                                    {"active", true},
+                                    {"host", proxy->host},
+                                    {"port", proxy->port},
+                                    {"username", proxy->username},
+                                    {"password", proxy->password}});
+            } else {
+                SendLine(control_, {{"ok", true}, {"active", false}});
+            }
         } else if (cmd == "logs") {
-            SendLine(control_, {{"records", cli_.Records(static_cast<size_t>(Int(request, "max", 500, 0, 5000)))}});
+            SendLine(control_, {{"records", Records(static_cast<size_t>(Int(request, "max", 500, 0, 5000)))}});
         } else if (cmd == "probe_tcp") {
             std::string outcome;
             int s = ConnectPinned(Str(request, "ip"), Int(request, "port", 0, 0, 65535),
@@ -368,6 +416,136 @@ class Server {
         } else {
             SendLine(control_, {{"ok", false}, {"error", "unknown command"}});
         }
+    }
+
+    /** What a CLI has just said, to the app or to the chain. */
+    void OnCliOutput(CliRunner& cli, const std::vector<CliState>& changes, int hop) {
+        const bool in_chain = chain_ && chain_->active();
+        const bool is_last = hop == ClientChain::kLastHop;
+        // Before the state it explains (waiting_recovery / disconnected).
+        for (const auto& failure : cli.TakeFailures()) {
+            if (in_chain) Send({{"event", "hop"}, {"hop", hop}, {"failure", failure}});
+            if (is_last) Send({{"event", "failure"}, {"failure", failure}});
+        }
+        for (const auto& diagnostic : cli.TakeDiagnostics()) {
+            if (is_last) Send({{"event", "diagnostic"}, {"diagnostic", diagnostic}});
+        }
+        for (const auto& address : cli.TakeAddresses()) {
+            if (in_chain && !is_last) chain_->OnFirstHopAddress(address);
+            Send({{"event", "address"}, {"address", address}});
+        }
+        for (const auto& address : cli.TakeP2pAddresses()) {
+            if (in_chain && !is_last) chain_->OnFirstHopAddress(address);
+            Send({{"event", "p2p_address"}, {"address", address}});
+        }
+        if (!in_chain) {
+            if (is_last) Notify(changes);
+            return;
+        }
+        for (CliState state : changes) chain_->OnState(hop, state);
+    }
+
+    std::optional<std::string> StartChain(const json& request) {
+        const std::string first_config = Str(request, "first_config");
+        const std::string config = Str(request, "config");
+        std::vector<std::string> addresses;
+        if (auto it = request.find("first_hop_addresses"); it != request.end() && it->is_array()) {
+            for (const auto& address : *it) {
+                if (address.is_string() && addresses.size() < kMaxListItems) addresses.push_back(address);
+            }
+        }
+        const int port = FreeLoopbackPort();
+        if (port == 0) return "no free port on 127.0.0.1";
+        const auto proxy = vpn_plugin::LoopbackProxy::Create(port);
+        // With the sections the chain adds: it is them that root must not get wrong.
+        if (auto error = CheckConfig(proxy.WithListener(first_config))) return "first server: " + *error;
+        if (auto error = CheckConfig(proxy.WithOutbound(config, {}))) return error;
+
+        if (control_uid_ != owner_uid_) ClearRecords();
+        StopAll();
+        const std::string log_level = Str(request, "log_level", "info");
+        ClientChain::Host host;
+        host.start = [this, log_level](int hop, const std::string& text) {
+            return Hop(hop).Start(text, log_level);
+        };
+        host.stop = [this](int hop) {
+            Hop(hop).Stop();
+            // The clients of a chain that is over have nothing to say.
+            Hop(hop).DropEvents();
+        };
+        host.guard = [this, config](ClientChain::Guard guard, const std::vector<std::string>& first_hop) {
+            return OnGuard(guard, config, first_hop);
+        };
+        host.on_hop_state = [this](int hop, CliState state) {
+            Send({{"event", "hop"}, {"hop", hop}, {"state", StateName(state)}});
+        };
+        host.on_state = [this](CliState state) { Notify({state}); };
+        chain_ = std::make_unique<ClientChain>(std::move(host));
+        auto error = chain_->Start(first_config, config, addresses, proxy);
+        if (error) {
+            chain_.reset();
+        } else {
+            owner_uid_ = control_uid_;
+        }
+        return error;
+    }
+
+    std::optional<std::string> OnGuard(ClientChain::Guard guard, const std::string& config,
+                                       const std::vector<std::string>& first_hop) {
+        if (!options_.system_dns) return std::nullopt;
+        switch (guard) {
+            case ClientChain::Guard::kLastStarts: {
+                auto error = guard_.Set(ListenerRoutes(config, "included_routes"),
+                                        ListenerRoutes(config, "excluded_routes"), first_hop);
+                if (error) {
+                    cli_.Note(*error);
+                    return error;
+                }
+                // Only now: the first client has needed the DNS of the network to find its server.
+                const std::string dns = dns_.Apply(kTunnelDnsServers);
+                cli_.Note(dns);
+                if (dns.rfind("DNS NOT SET", 0) == 0) return dns;
+                break;
+            }
+            case ClientChain::Guard::kLastDied: guard_.BlockDns(true); break;
+            case ClientChain::Guard::kLastConnected: guard_.BlockDns(false); break;
+            case ClientChain::Guard::kOver:
+                RestoreDns();
+                guard_.Remove();
+                break;
+        }
+        return std::nullopt;
+    }
+
+    CliRunner& Hop(int hop) { return hop == ClientChain::kFirstHop ? first_ : cli_; }
+
+    bool Running() const { return cli_.running() || first_.running(); }
+
+    void StopChain() {
+        if (chain_) chain_->Stop();
+        chain_.reset();
+    }
+
+    void StopAll() {
+        StopChain();
+        cli_.Stop();
+        RestoreDns();
+    }
+
+    void ClearRecords() {
+        cli_.ClearRecords();
+        first_.ClearRecords();
+    }
+
+    /** The records of both clients by time: each starts with an ISO date. */
+    std::vector<std::string> Records(size_t max) const {
+        std::vector<std::string> records = first_.Records(max);
+        const size_t middle = records.size();
+        for (auto& record : cli_.Records(max)) records.push_back(std::move(record));
+        std::inplace_merge(records.begin(), records.begin() + static_cast<long>(middle), records.end(),
+                           [](const std::string& a, const std::string& b) { return a.substr(0, 23) < b.substr(0, 23); });
+        if (records.size() > max) records.erase(records.begin(), records.end() - static_cast<long>(max));
+        return records;
     }
 
     /** After the CLI is gone: DNS back, and its routing if it couldn't clean up itself. */
@@ -382,14 +560,20 @@ class Server {
         return options_.physical_iface.empty() ? PhysicalInterface() : options_.physical_iface;
     }
 
+    void Send(const json& event) {
+        if (control_ >= 0) SendLine(control_, event);
+    }
+
     void Notify(const std::vector<CliState>& changes) {
-        if (control_ < 0) return;
-        for (CliState state : changes) SendLine(control_, {{"event", "state"}, {"state", StateName(state)}});
+        for (CliState state : changes) Send({{"event", "state"}, {"state", StateName(state)}});
     }
 
     Options options_;
-    CliRunner cli_;
+    CliRunner cli_;    // the only client, or the last one of a chain: it holds the TUN
+    CliRunner first_;  // the first client of a chain
+    std::unique_ptr<ClientChain> chain_;
     SystemDns dns_;
+    ChainGuard guard_;
     int listener_ = -1;
     int control_ = -1;
     uid_t control_uid_ = static_cast<uid_t>(-1);

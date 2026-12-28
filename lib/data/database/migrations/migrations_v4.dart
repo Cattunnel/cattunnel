@@ -1,5 +1,4 @@
 import 'package:drift/drift.dart';
-import 'package:trusttunnel/data/database/app_database.dart' as db;
 import 'package:trusttunnel/data/database/migrations/migrations.dart';
 
 class MigrationsV4 implements Migrations {
@@ -7,7 +6,6 @@ class MigrationsV4 implements Migrations {
 
   @override
   Future<void> migrate(GeneratedDatabase database, Migrator m) async {
-    final appDatabase = database as db.AppDatabase;
-    await m.createTable(appDatabase.appSettings);
+    await m.createTable(database.tableNamed('app_settings'));
   }
 }

@@ -35,6 +35,22 @@ TEST(ParseFailure, ReadsTheEngineTag) {
     EXPECT_EQ(ParseFailure("raise_state: [0] VPN_SS_CONNECTING"), std::nullopt);
 }
 
+TEST(ParseFailure, KnowsTheProxyAndTheHome) {
+    for (const char* name : {"proxy_config", "proxy_unreachable", "proxy_auth", "proxy_error",
+                 "proxy_server_unreachable", "proxy_server_refused", "proxy_server_timeout", "p2p_offline",
+                 "p2p_no_service", "p2p_no_path", "p2p_no_answer"}) {
+        EXPECT_EQ(ParseFailure("x [failure=" + std::string(name) + "]"), name);
+    }
+}
+
+TEST(ParseP2pAddress, ReadsTheAddressOfTheHome) {
+    EXPECT_EQ(ParseP2pAddress("P2P_ADDRESS 192.0.2.7:41000"), "192.0.2.7:41000");
+    EXPECT_EQ(ParseP2pAddress("P2P_ADDRESS [2001:db8::7]:41000\r"), "[2001:db8::7]:41000");
+    EXPECT_FALSE(ParseP2pAddress("P2P_ADDRESS home.example:1"));
+    EXPECT_FALSE(ParseP2pAddress("x ENDPOINT_ADDRESS 192.0.2.7:443"));
+    EXPECT_FALSE(ParseEndpointAddress("P2P_ADDRESS 192.0.2.7:41000"));
+}
+
 TEST(ParseNetDiag, ReadsTheEngineVerdict) {
     auto diag = ParseNetDiag("19.10.2026 21:06:15.073812 INFO  [10099] NETDIAG symptom=cut_after_bytes proto=h2 "
                              "up=8200 down=8100 dur_ms=1000 idle_ms=500 repeat=2 cut=16342");
@@ -88,6 +104,34 @@ TEST(CliLogLevel, RaisesToInfoKeepsDebugAndTrace) {
     // Only the top-level key counts.
     EXPECT_EQ(CliLogLevel("loglevel = \"error\"\n[endpoint]\nname = \"debug\"\n"), "info");
     EXPECT_EQ(CliLogLevel("[endpoint]\nloglevel = \"debug\"\n"), "info");
+}
+
+TEST(ParseEndpointAddress, ReadsOnlyAnAddress) {
+    EXPECT_EQ(ParseEndpointAddress("24.12.2026 21:06:15.073812 INFO  [1] TRUSTTUNNEL_CLIENT x: ENDPOINT_ADDRESS 192.0.2.1:443\r"),
+            "192.0.2.1:443");
+    EXPECT_EQ(ParseEndpointAddress("ENDPOINT_ADDRESS [2001:db8::1]:443"), "[2001:db8::1]:443");
+    EXPECT_FALSE(ParseEndpointAddress("ENDPOINT_ADDRESS vpn.example.org:443").has_value());
+    EXPECT_FALSE(ParseEndpointAddress("ENDPOINT_ADDRESS ").has_value());
+    EXPECT_FALSE(ParseEndpointAddress("raise_state: [0] VPN_SS_CONNECTED").has_value());
+}
+
+TEST(ParseAppProxy, ParsesActiveAndOffLines) {
+    const std::string active = "APP_PROXY host=127.0.0.1 port=43210 user=cattunnel-app pass=deadbeef01234567";
+    EXPECT_TRUE(IsAppProxyLine(active));
+    auto parsed = ParseAppProxy(active);
+    ASSERT_TRUE(parsed.has_value());
+    EXPECT_EQ(parsed->host, "127.0.0.1");
+    EXPECT_EQ(parsed->port, 43210);
+    EXPECT_EQ(parsed->username, "cattunnel-app");
+    EXPECT_EQ(parsed->password, "deadbeef01234567");
+
+    EXPECT_TRUE(IsAppProxyLine("APP_PROXY off"));
+    EXPECT_FALSE(ParseAppProxy("APP_PROXY off").has_value());
+
+    EXPECT_FALSE(IsAppProxyLine("25.09.2026 22:45:23 INFO raise_state: VPN_SS_CONNECTED"));
+    EXPECT_FALSE(ParseAppProxy("APP_PROXY host=127.0.0.1 port=0 user=u pass=p").has_value());
+    EXPECT_FALSE(ParseAppProxy("APP_PROXY host=127.0.0.1 port=70000 user=u pass=p").has_value());
+    EXPECT_FALSE(ParseAppProxy("APP_PROXY host=127.0.0.1 port=1080 user=u").has_value());
 }
 
 }  // namespace

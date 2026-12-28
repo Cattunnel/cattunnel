@@ -2,6 +2,7 @@ import 'dart:io';
 import 'dart:typed_data';
 
 import 'package:http/http.dart' as http;
+import 'package:trusttunnel/common/utils/tunnel_http_client.dart';
 
 /// A response body bigger than the caller allows.
 class ResponseTooLargeException implements IOException {
@@ -33,7 +34,7 @@ Future<(int statusCode, Uint8List body)> getLimited(
   required int maxBytes,
   required Duration timeout,
 }) async {
-  final client = http.Client();
+  final client = TunnelHttpRouter.createClient();
   try {
     return await () async {
       final response = await client.send(http.Request('GET', url));

@@ -50,7 +50,7 @@ sealed class ServerDetailsState {
     required List<RoutingProfile> routingProfiles,
   }) = _ErrorServerDetailState;
 
-  PresentationException? get error => this is _ErrorServerDetailState ? (this as _ErrorServerDetailState).error : null;
+  PresentationException? get error => this is _ErrorServerDetailState ? (this as _ErrorServerDetailState).exception : null;
 
   bool get loading => this is _LoadingServerDetailState;
 

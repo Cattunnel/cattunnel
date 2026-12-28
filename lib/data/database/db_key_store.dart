@@ -5,6 +5,7 @@ import 'dart:math';
 import 'package:ffi/ffi.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
+import 'package:trusttunnel/common/utils/private_file_writer.dart';
 import 'package:win32/win32.dart';
 
 /// The key of the secret database columns (SecretColumn): 32 random bytes,
@@ -35,18 +36,10 @@ abstract final class DbKeyStore {
     final random = Random.secure();
     final key = Uint8List.fromList(List<int>.generate(32, (_) => random.nextInt(256)));
     final locked = await _lock(key);
-    final tmp = File('${keyFile.path}.tmp');
-    await tmp.writeAsBytes(locked, flush: true);
-    if (Platform.isLinux || Platform.isMacOS) {
-      await Process.run('chmod', ['600', tmp.path]);
-    }
     // Another engine of the app (the tile's) may have made one meanwhile: keep that.
-    if (await keyFile.exists()) {
-      await tmp.delete();
-
+    if (!await writePrivateFileAtomically(keyFile, locked, keepExisting: true)) {
       return _unlock(await keyFile.readAsBytes());
     }
-    await tmp.rename(keyFile.path);
 
     return key;
   }

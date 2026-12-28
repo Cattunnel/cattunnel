@@ -22,8 +22,10 @@ import 'package:vpn_plugin/domain/cattail_settings.dart';
 import 'package:vpn_plugin/domain/configuration_codec.dart';
 import 'package:vpn_plugin/domain/desync_string.dart';
 import 'package:vpn_plugin/domain/rotation_addresses.dart';
+import 'package:vpn_plugin/domain/xmux_settings.dart';
 import 'package:vpn_plugin/models/endpoint.dart';
 import 'package:vpn_plugin/models/ini_document.dart';
+import 'package:vpn_plugin/models/p2p_settings.dart';
 import 'package:vpn_plugin/models/upstream_protocol.dart';
 
 abstract final class _DeepLinkPayloadTag {
@@ -106,9 +108,63 @@ abstract final class _DeepLinkPayloadTag {
   static const cattailPorts = 0x57;
   static const cattailKey = 0x58;
   static const cattailPattern = 0x59;
+
+  /// CatTunnel 1.5.10: NineLives/XHTTP uplink PAD (0x06) parameters.
+  /// Absent -> PAD disabled (frames = 0). Old clients skip unknown tags.
+  static const xhttpPadFrames = 0x5A;
+  static const xhttpPadMinBytes = 0x5B;
+  static const xhttpPadMaxBytes = 0x5C;
+  static const xhttpPadBudget = 0x5D;
+
+  /// CatTunnel 1.5.10 (127): c2s upload DATA frame caps (1024..16375, default 16375 omitted).
+  static const connectUploadFrame = 0x5E;
+  static const xhttpUploadFrame = 0x5F;
+
+  /// CatTunnel 1.5.10 (127): CONNECT XMUX pool policy (omitted when at RC defaults).
+  static const connectXmuxConnsMin = 0x60;
+  static const connectXmuxConnsMax = 0x61;
+  static const connectXmuxStreamsMin = 0x62;
+  static const connectXmuxStreamsMax = 0x63;
+  static const connectXmuxPauseMinMs = 0x64;
+  static const connectXmuxPauseMaxMs = 0x65;
+  static const connectXmuxHandshakesPerMin = 0x66;
+  static const connectXmuxLifetimeMinSecs = 0x67;
+  static const connectXmuxLifetimeMaxSecs = 0x68;
+
+  /// CatTunnel 1.5.10 (127): XHTTP XMUX pool policy (omitted when at RC defaults).
+  static const xhttpXmuxConnsMin = 0x69;
+  static const xhttpXmuxConnsMax = 0x6A;
+  static const xhttpXmuxStreamsMin = 0x6B;
+  static const xhttpXmuxStreamsMax = 0x6C;
+  static const xhttpXmuxPauseMinMs = 0x6D;
+  static const xhttpXmuxPauseMaxMs = 0x6E;
+  static const xhttpXmuxHandshakesPerMin = 0x6F;
+  static const xhttpXmuxLifetimeMinSecs = 0x70;
+  static const xhttpXmuxLifetimeMaxSecs = 0x71;
+
+  /// CatTunnel 1.5.10 (134): unified pad module tags (omitted when at defaults).
+  static const padMode = 0x72;
+  static const padScheme = 0x73;
+  static const xhttpTlsPad = 0x74;
+
+  /// CatTunnel 1.6: a home server ([P2pSettings]), only in links of
+  /// [homePayloadVersion]. [p2pEnabled] says the link is a home, the key is 32
+  /// raw bytes, both lists are string sequences.
+  static const p2pEnabled = 0x75;
+  static const p2pKey = 0x76;
+  static const p2pMask = 0x77;
+  static const p2pRendezvous = 0x78;
+  static const p2pKnownAddresses = 0x79;
+  static const p2pServiceKeys = 0x7A;
+  static const p2pTags = {p2pEnabled, p2pKey, p2pMask, p2pRendezvous, p2pKnownAddresses, p2pServiceKeys};
 }
 
 const _payloadVersion = 0x01;
+
+/// The version of a link with a home server, "2P" in ASCII. Far from the
+/// numbers of the upstream: a client that skips unknown tags must refuse the
+/// link, not take the home for an ordinary server.
+const homePayloadVersion = 0x3250;
 
 /// {@template deep_link_payload_encoder}
 /// Encodes an [Endpoint] into the base64url TLV payload used by `tt://` links.
@@ -130,7 +186,7 @@ final class DeepLinkPayloadEncoder extends Converter<Endpoint, String> {
     final cattailPorts = CattailSettings.normalizePorts(input.cattailPorts);
     final cattailPattern = CattailSettings.normalizePattern(input.cattailPattern) ?? '';
     final chunks = <List<int>>[
-      _tlv(_DeepLinkPayloadTag.version, [_payloadVersion]),
+      _tlv(_DeepLinkPayloadTag.version, _writeVarint(input.p2p == null ? _payloadVersion : homePayloadVersion)),
       if (input.name.isNotEmpty) _tlvString(_DeepLinkPayloadTag.name, input.name),
       _tlvString(_DeepLinkPayloadTag.hostname, input.hostName),
       for (final address in input.addresses) _tlvString(_DeepLinkPayloadTag.address, address),
@@ -166,6 +222,29 @@ final class DeepLinkPayloadEncoder extends Converter<Endpoint, String> {
       _tlvString(_DeepLinkPayloadTag.xhttpPath, input.xhttpPath),
       if (ConfigurationCodecKeys.isValidXhttpServerKey(input.xhttpServerKey))
         _tlvString(_DeepLinkPayloadTag.xhttpServerKey, input.xhttpServerKey),
+      if (input.xhttpEnabled && input.xhttpPadFrames > 0) ...[
+        _tlv(
+          _DeepLinkPayloadTag.xhttpPadFrames,
+          _writeVarint(input.xhttpPadFrames.clamp(0, ConfigurationCodecKeys.xhttpPadFramesMax)),
+        ),
+        _tlv(
+          _DeepLinkPayloadTag.xhttpPadMinBytes,
+          _writeVarint(input.xhttpPadMinBytes.clamp(0, ConfigurationCodecKeys.xhttpPadBytesMax)),
+        ),
+        _tlv(
+          _DeepLinkPayloadTag.xhttpPadMaxBytes,
+          _writeVarint(
+            input.xhttpPadMaxBytes.clamp(
+              input.xhttpPadMinBytes.clamp(0, ConfigurationCodecKeys.xhttpPadBytesMax),
+              ConfigurationCodecKeys.xhttpPadBytesMax,
+            ),
+          ),
+        ),
+        _tlv(
+          _DeepLinkPayloadTag.xhttpPadBudget,
+          _writeVarint(input.xhttpPadBudget.clamp(0, ConfigurationCodecKeys.xhttpPadBudgetMax)),
+        ),
+      ],
       if (input.sniPool.isNotEmpty)
         _tlv(
           _DeepLinkPayloadTag.sniPool,
@@ -185,14 +264,47 @@ final class DeepLinkPayloadEncoder extends Converter<Endpoint, String> {
       if (CattailSettings.isValidKey(input.cattailKey.trim()))
         _tlv(_DeepLinkPayloadTag.cattailKey, base64Decode(input.cattailKey.trim())),
       if (cattailPattern.isNotEmpty) _tlvString(_DeepLinkPayloadTag.cattailPattern, cattailPattern),
+      if (input.tuning.connectUploadFrame != UploadFrameBounds.defaultBytes)
+        _tlv(
+          _DeepLinkPayloadTag.connectUploadFrame,
+          _writeVarint(UploadFrameBounds.normalize(input.tuning.connectUploadFrame)),
+        ),
+      if (input.tuning.xhttpUploadFrame != UploadFrameBounds.defaultBytes)
+        _tlv(
+          _DeepLinkPayloadTag.xhttpUploadFrame,
+          _writeVarint(UploadFrameBounds.normalize(input.tuning.xhttpUploadFrame)),
+        ),
+      ..._encodeXmux(input.tuning.connectXmux, XmuxSettings.connectDefault, isXhttp: false),
+      ..._encodeXmux(input.tuning.xhttpXmux, XmuxSettings.xhttpDefault, isXhttp: true),
+      if (PadMode.toTagByte(input.tuning.padMode) != 0)
+        _tlv(_DeepLinkPayloadTag.padMode, [PadMode.toTagByte(input.tuning.padMode)]),
+      if (PadMode.normalizeScheme(input.tuning.padScheme).isNotEmpty)
+        _tlvString(_DeepLinkPayloadTag.padScheme, PadMode.normalizeScheme(input.tuning.padScheme)),
+      if (input.tuning.xhttpTlsPad) _tlvBool(_DeepLinkPayloadTag.xhttpTlsPad, true),
       if (input.blockQuic) _tlvBool(_DeepLinkPayloadTag.blockQuic, true),
       if (input.skipVerification) _tlvBool(_DeepLinkPayloadTag.skipVerification, true),
       if (input.certificate.isNotEmpty) _tlv(_DeepLinkPayloadTag.certificate, _pemToDer(input.certificate)),
       if (input.dnsUpStreams.isNotEmpty)
         _tlv(_DeepLinkPayloadTag.dnsUpstreams, _encodeStringSequence(input.dnsUpStreams)),
+      if (input.p2p case final p2p?) ..._encodeP2p(p2p),
     ];
 
     return base64Url.encode(chunks.expand((chunk) => chunk).toList()).replaceAll('=', '');
+  }
+
+  List<List<int>> _encodeP2p(P2pSettings p2p) {
+    if (!p2p.isValid) throw ArgumentError('Invalid settings of a home server');
+
+    return [
+      _tlvBool(_DeepLinkPayloadTag.p2pEnabled, true),
+      _tlv(_DeepLinkPayloadTag.p2pKey, base64Decode(p2p.key)),
+      _tlvBool(_DeepLinkPayloadTag.p2pMask, p2p.mask),
+      if (p2p.rendezvous.isNotEmpty)
+        _tlv(_DeepLinkPayloadTag.p2pRendezvous, _encodeStringSequence(p2p.rendezvous)),
+      if (p2p.knownAddresses.isNotEmpty)
+        _tlv(_DeepLinkPayloadTag.p2pKnownAddresses, _encodeStringSequence(p2p.knownAddresses)),
+      _tlvBool(_DeepLinkPayloadTag.p2pServiceKeys, p2p.serviceKeys),
+    ];
   }
 
   int _upstreamProtocolByte(UpStreamProtocol protocol) => switch (protocol) {
@@ -249,6 +361,22 @@ final class DeepLinkPayloadEncoder extends Converter<Endpoint, String> {
     ...value,
   ];
 
+  List<List<int>> _encodeXmux(XmuxSettings raw, XmuxSettings def, {required bool isXhttp}) {
+    final x = raw.normalize(isXhttp: isXhttp);
+    final base = isXhttp ? _DeepLinkPayloadTag.xhttpXmuxConnsMin : _DeepLinkPayloadTag.connectXmuxConnsMin;
+    return [
+      if (x.connsMin != def.connsMin) _tlv(base + 0, _writeVarint(x.connsMin)),
+      if (x.connsMax != def.connsMax) _tlv(base + 1, _writeVarint(x.connsMax)),
+      if (x.streamsMin != def.streamsMin) _tlv(base + 2, _writeVarint(x.streamsMin)),
+      if (x.streamsMax != def.streamsMax) _tlv(base + 3, _writeVarint(x.streamsMax)),
+      if (x.handshakePauseMinMs != def.handshakePauseMinMs) _tlv(base + 4, _writeVarint(x.handshakePauseMinMs)),
+      if (x.handshakePauseMaxMs != def.handshakePauseMaxMs) _tlv(base + 5, _writeVarint(x.handshakePauseMaxMs)),
+      if (x.handshakesPerMin != def.handshakesPerMin) _tlv(base + 6, _writeVarint(x.handshakesPerMin)),
+      if (x.tlsLifetimeMinSecs != def.tlsLifetimeMinSecs) _tlv(base + 7, _writeVarint(x.tlsLifetimeMinSecs)),
+      if (x.tlsLifetimeMaxSecs != def.tlsLifetimeMaxSecs) _tlv(base + 8, _writeVarint(x.tlsLifetimeMaxSecs)),
+    ];
+  }
+
   List<int> _writeVarint(int value) {
     if (value <= 0x3f) {
       return [value];
@@ -275,7 +403,7 @@ final class DeepLinkPayloadEncoder extends Converter<Endpoint, String> {
 /// Throws [FormatException] on anything the reference decoder rejects:
 /// another scheme, bad base64, a truncated TLV, a newer payload version,
 /// invalid UTF-8/booleans/protocol, a non-hex client random prefix, or a
-/// missing hostname/address/username/password.
+/// missing hostname/address/username/password (a home server needs no address).
 /// {@endtemplate}
 final class DeepLinkPayloadDecoder extends Converter<String, String> {
   const DeepLinkPayloadDecoder();
@@ -323,6 +451,8 @@ final class DeepLinkPayloadDecoder extends Converter<String, String> {
     var cattailKey = '';
     var cattailPattern = '';
 
+    int? version;
+    final p2p = <int, List<int>>{};
     final extended = <String, Object>{};
     var offset = 0;
     while (offset < payload.length) {
@@ -336,10 +466,12 @@ final class DeepLinkPayloadDecoder extends Converter<String, String> {
 
       switch (tag) {
         case _DeepLinkPayloadTag.version:
-          final (version, _) = _readVarint(value, 0);
-          if (version > _payloadVersion) {
+          version = _readVarint(value, 0).$1;
+          if (version > _payloadVersion && version != homePayloadVersion) {
             throw FormatException('tt:// link: unsupported version $version');
           }
+        case final tag when _DeepLinkPayloadTag.p2pTags.contains(tag):
+          p2p[tag] = value;
         case _DeepLinkPayloadTag.hostname:
           hostname = _string(value);
         case _DeepLinkPayloadTag.address:
@@ -384,23 +516,23 @@ final class DeepLinkPayloadDecoder extends Converter<String, String> {
         case _DeepLinkPayloadTag.blockQuic:
           blockQuic = _bool(value);
         case _DeepLinkPayloadTag.h2PaddingFramesMin:
-          extended['h2_padding_frames_min'] = _boundedInt(value, 64);
+          extended['h2_padding_frames_min'] = _boundedInt(value, 64, tag);
         case _DeepLinkPayloadTag.h2PaddingPerStream:
           extended['h2_padding_per_stream'] = _bool(value);
         case _DeepLinkPayloadTag.h2PaddingMinBytes:
-          extended['h2_padding_min_bytes'] = _boundedInt(value, 256);
+          extended['h2_padding_min_bytes'] = _boundedInt(value, 256, tag);
         case _DeepLinkPayloadTag.h2PaddingMaxBytes:
-          extended['h2_padding_max_bytes'] = _boundedInt(value, 256);
+          extended['h2_padding_max_bytes'] = _boundedInt(value, 256, tag);
         case _DeepLinkPayloadTag.h2PaddingStreamBytes:
-          extended['h2_padding_stream_bytes'] = _boundedInt(value, 1048576);
+          extended['h2_padding_stream_bytes'] = _boundedInt(value, 1048576, tag);
         case _DeepLinkPayloadTag.h2PaddingSessionBytes:
-          extended['h2_padding_session_bytes'] = _boundedInt(value, 1048576);
+          extended['h2_padding_session_bytes'] = _boundedInt(value, 1048576, tag);
         case _DeepLinkPayloadTag.keepaliveIntervalSecs:
-          extended['keepalive_interval_secs'] = _boundedInt(value, 3600);
+          extended['keepalive_interval_secs'] = _boundedInt(value, 3600, tag);
         case _DeepLinkPayloadTag.keepaliveSignal:
           extended['keepalive_signal'] = _string(value);
         case _DeepLinkPayloadTag.sessionLifetimeSecs:
-          extended['session_lifetime_secs'] = _boundedInt(value, 86400);
+          extended['session_lifetime_secs'] = _boundedInt(value, 86400, tag);
         case _DeepLinkPayloadTag.xhttpEnabled:
           extended['xhttp_enable'] = _bool(value);
         case _DeepLinkPayloadTag.xhttpPath:
@@ -414,9 +546,9 @@ final class DeepLinkPayloadDecoder extends Converter<String, String> {
         case _DeepLinkPayloadTag.rotationAddresses:
           rotationAddresses = _stringSequence(value);
         case _DeepLinkPayloadTag.rotationMinSecs:
-          extended[ConfigurationCodecKeys.rotationMinSecs] = _boundedInt(value, RotationAddresses.maxSecs);
+          extended[ConfigurationCodecKeys.rotationMinSecs] = _boundedInt(value, RotationAddresses.maxSecs, tag);
         case _DeepLinkPayloadTag.rotationMaxSecs:
-          extended[ConfigurationCodecKeys.rotationMaxSecs] = _boundedInt(value, RotationAddresses.maxSecs);
+          extended[ConfigurationCodecKeys.rotationMaxSecs] = _boundedInt(value, RotationAddresses.maxSecs, tag);
         case _DeepLinkPayloadTag.cattailEnabled:
           cattailEnabled = _bool(value);
         case _DeepLinkPayloadTag.cattailPorts:
@@ -426,6 +558,87 @@ final class DeepLinkPayloadDecoder extends Converter<String, String> {
           cattailKey = CattailSettings.keyFromTag(value);
         case _DeepLinkPayloadTag.cattailPattern:
           cattailPattern = CattailSettings.normalizePattern(_string(value)) ?? '';
+        case _DeepLinkPayloadTag.xhttpPadFrames:
+          extended[ConfigurationCodecKeys.xhttpPadFrames] = _boundedInt(
+            value,
+            ConfigurationCodecKeys.xhttpPadFramesMax, tag);
+        case _DeepLinkPayloadTag.xhttpPadMinBytes:
+          extended[ConfigurationCodecKeys.xhttpPadMinBytes] = _boundedInt(
+            value,
+            ConfigurationCodecKeys.xhttpPadBytesMax, tag);
+        case _DeepLinkPayloadTag.xhttpPadMaxBytes:
+          extended[ConfigurationCodecKeys.xhttpPadMaxBytes] = _boundedInt(
+            value,
+            ConfigurationCodecKeys.xhttpPadBytesMax, tag);
+        case _DeepLinkPayloadTag.xhttpPadBudget:
+          extended[ConfigurationCodecKeys.xhttpPadBudget] = _boundedInt(
+            value,
+            ConfigurationCodecKeys.xhttpPadBudgetMax, tag);
+        case _DeepLinkPayloadTag.connectUploadFrame:
+          final v = _boundedInt(value, UploadFrameBounds.maxBytes, tag);
+          if (v >= UploadFrameBounds.minBytes) extended[ConfigurationCodecKeys.connectUploadFrame] = v;
+        case _DeepLinkPayloadTag.xhttpUploadFrame:
+          final v = _boundedInt(value, UploadFrameBounds.maxBytes, tag);
+          if (v >= UploadFrameBounds.minBytes) extended[ConfigurationCodecKeys.xhttpUploadFrame] = v;
+        case _DeepLinkPayloadTag.connectXmuxConnsMin:
+          extended[ConfigurationCodecKeys.connectXmuxConnsMin] = _boundedInt(value, XmuxSettings.connsMaxBound, tag);
+        case _DeepLinkPayloadTag.connectXmuxConnsMax:
+          extended[ConfigurationCodecKeys.connectXmuxConnsMax] = _boundedInt(value, XmuxSettings.connsMaxBound, tag);
+        case _DeepLinkPayloadTag.connectXmuxStreamsMin:
+          extended[ConfigurationCodecKeys.connectXmuxStreamsMin] = _boundedInt(value, XmuxSettings.streamsMaxBound, tag);
+        case _DeepLinkPayloadTag.connectXmuxStreamsMax:
+          extended[ConfigurationCodecKeys.connectXmuxStreamsMax] = _boundedInt(value, XmuxSettings.streamsMaxBound, tag);
+        case _DeepLinkPayloadTag.connectXmuxPauseMinMs:
+          extended[ConfigurationCodecKeys.connectXmuxPauseMinMs] = _boundedInt(value, XmuxSettings.pauseMaxMsBound, tag);
+        case _DeepLinkPayloadTag.connectXmuxPauseMaxMs:
+          extended[ConfigurationCodecKeys.connectXmuxPauseMaxMs] = _boundedInt(value, XmuxSettings.pauseMaxMsBound, tag);
+        case _DeepLinkPayloadTag.connectXmuxHandshakesPerMin:
+          extended[ConfigurationCodecKeys.connectXmuxHandshakesPerMin] = _boundedInt(
+            value,
+            XmuxSettings.handshakesPerMinMaxBound, tag);
+        case _DeepLinkPayloadTag.connectXmuxLifetimeMinSecs:
+          extended[ConfigurationCodecKeys.connectXmuxLifetimeMinSecs] = _boundedInt(
+            value,
+            XmuxSettings.lifetimeMaxSecsBound, tag);
+        case _DeepLinkPayloadTag.connectXmuxLifetimeMaxSecs:
+          extended[ConfigurationCodecKeys.connectXmuxLifetimeMaxSecs] = _boundedInt(
+            value,
+            XmuxSettings.lifetimeMaxSecsBound, tag);
+        case _DeepLinkPayloadTag.xhttpXmuxConnsMin:
+          extended[ConfigurationCodecKeys.xhttpXmuxConnsMin] = _boundedInt(value, XmuxSettings.connsMaxBound, tag);
+        case _DeepLinkPayloadTag.xhttpXmuxConnsMax:
+          extended[ConfigurationCodecKeys.xhttpXmuxConnsMax] = _boundedInt(value, XmuxSettings.connsMaxBound, tag);
+        case _DeepLinkPayloadTag.xhttpXmuxStreamsMin:
+          extended[ConfigurationCodecKeys.xhttpXmuxStreamsMin] = _boundedInt(value, XmuxSettings.streamsMaxBound, tag);
+        case _DeepLinkPayloadTag.xhttpXmuxStreamsMax:
+          extended[ConfigurationCodecKeys.xhttpXmuxStreamsMax] = _boundedInt(value, XmuxSettings.streamsMaxBound, tag);
+        case _DeepLinkPayloadTag.xhttpXmuxPauseMinMs:
+          extended[ConfigurationCodecKeys.xhttpXmuxPauseMinMs] = _boundedInt(value, XmuxSettings.pauseMaxMsBound, tag);
+        case _DeepLinkPayloadTag.xhttpXmuxPauseMaxMs:
+          extended[ConfigurationCodecKeys.xhttpXmuxPauseMaxMs] = _boundedInt(value, XmuxSettings.pauseMaxMsBound, tag);
+        case _DeepLinkPayloadTag.xhttpXmuxHandshakesPerMin:
+          extended[ConfigurationCodecKeys.xhttpXmuxHandshakesPerMin] = _boundedInt(
+            value,
+            XmuxSettings.handshakesPerMinMaxBound, tag);
+        case _DeepLinkPayloadTag.xhttpXmuxLifetimeMinSecs:
+          extended[ConfigurationCodecKeys.xhttpXmuxLifetimeMinSecs] = _boundedInt(
+            value,
+            XmuxSettings.lifetimeMaxSecsBound, tag);
+        case _DeepLinkPayloadTag.xhttpXmuxLifetimeMaxSecs:
+          extended[ConfigurationCodecKeys.xhttpXmuxLifetimeMaxSecs] = _boundedInt(
+            value,
+            XmuxSettings.lifetimeMaxSecsBound, tag);
+        case _DeepLinkPayloadTag.padMode:
+          if (value.length == 1 && value[0] <= 2) {
+            extended[ConfigurationCodecKeys.padMode] = PadMode.fromTagByte(value[0]);
+          }
+        case _DeepLinkPayloadTag.padScheme:
+          final scheme = PadMode.normalizeScheme(_string(value));
+          if (scheme.isNotEmpty) {
+            extended[ConfigurationCodecKeys.padScheme] = scheme;
+          }
+        case _DeepLinkPayloadTag.xhttpTlsPad:
+          extended[ConfigurationCodecKeys.xhttpTlsPad] = _bool(value);
         case _DeepLinkPayloadTag.clientRandomPrefix:
           // Fixed ClientHello prefixes fingerprint the connection. Ignore tag 0x0B.
           break;
@@ -440,7 +653,12 @@ final class DeepLinkPayloadDecoder extends Converter<String, String> {
     }
 
     if (hostname == null) throw const FormatException('tt:// link: no hostname');
-    if (addresses.isEmpty) throw const FormatException('tt:// link: no address');
+    final home = version == homePayloadVersion ? _home(p2p) : null;
+    if (home == null && p2p.containsKey(_DeepLinkPayloadTag.p2pEnabled)) {
+      throw const FormatException('tt:// link: a home server in a link of an ordinary version');
+    }
+    // A home is found through its services: it may have no address.
+    if (addresses.isEmpty && home == null) throw const FormatException('tt:// link: no address');
     if (username == null) throw const FormatException('tt:// link: no username');
     if (password == null) throw const FormatException('tt:// link: no password');
 
@@ -489,6 +707,19 @@ final class DeepLinkPayloadDecoder extends Converter<String, String> {
       if (cattailKey.isNotEmpty) cattail.setString(ConfigurationCodecKeys.cattailKey, cattailKey);
       if (cattailPattern.isNotEmpty) cattail.setString(ConfigurationCodecKeys.cattailPattern, cattailPattern);
     }
+    if (home != null) {
+      final section =
+          document.section(ConfigurationCodecKeys.p2pSection)
+            ..setBool(ConfigurationCodecKeys.p2pEnabled, true)
+            ..setString(ConfigurationCodecKeys.p2pKey, home.key)
+            ..setBool(ConfigurationCodecKeys.p2pMask, home.mask)
+            ..setStringList(ConfigurationCodecKeys.p2pKnownAddresses, home.knownAddresses);
+      if (home.serviceKeys || home.rendezvous.isEmpty) {
+        section.setStringList(ConfigurationCodecKeys.p2pRendezvous, home.rendezvous);
+      } else {
+        section.setString(ConfigurationCodecKeys.p2pRendezvous, home.rendezvous.first);
+      }
+    }
     if (name != null) {
       // ConfigurationDecoder un-escapes the name (JSON string rules).
       final escaped = jsonEncode(name);
@@ -498,10 +729,40 @@ final class DeepLinkPayloadDecoder extends Converter<String, String> {
     return document.toString();
   }
 
-  static int _boundedInt(List<int> value, int max) {
+  static P2pSettings _home(Map<int, List<int>> tags) {
+    List<int> tag(int number) => tags[number] ?? const [];
+    if (!tags.containsKey(_DeepLinkPayloadTag.p2pEnabled) || !_bool(tag(_DeepLinkPayloadTag.p2pEnabled))) {
+      throw const FormatException('tt:// link: the version of a home server without a home server');
+    }
+    final serviceKeys =
+        !tags.containsKey(_DeepLinkPayloadTag.p2pServiceKeys) || _bool(tag(_DeepLinkPayloadTag.p2pServiceKeys));
+    if (!serviceKeys) {
+      throw const FormatException(
+        'tt:// link: shared service key (tag 0x7A = 0) is not supported; configure rendezvous as a list',
+      );
+    }
+    final p2p = P2pSettings(
+      key: base64Encode(tag(_DeepLinkPayloadTag.p2pKey)),
+      mask: !tags.containsKey(_DeepLinkPayloadTag.p2pMask) || _bool(tag(_DeepLinkPayloadTag.p2pMask)),
+      rendezvous: _stringSequence(tag(_DeepLinkPayloadTag.p2pRendezvous)),
+      knownAddresses: _stringSequence(tag(_DeepLinkPayloadTag.p2pKnownAddresses)),
+      serviceKeys: serviceKeys,
+    );
+    if (!p2p.isValid) throw const FormatException('tt:// link: invalid settings of a home server');
+
+    return p2p;
+  }
+
+  static int _boundedInt(List<int> value, int max, int tag) {
     final (number, end) = _readVarint(value, 0);
-    if (end != value.length || number > max) {
+    if (end != value.length) {
       throw const FormatException('tt:// link: invalid numeric field');
+    }
+    if (number > max) {
+      TransportLog.warning(
+        'tt:// link: tag 0x${tag.toRadixString(16).padLeft(2, '0')} value $number clamped to $max',
+      );
+      return max;
     }
     return number;
   }

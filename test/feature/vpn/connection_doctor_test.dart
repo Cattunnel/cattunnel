@@ -29,6 +29,7 @@ void main() {
         DiagnosisVerdict.networkCuts,
         DiagnosisVerdict.serverTimeout,
         DiagnosisVerdict.serverRefused,
+        DiagnosisVerdict.portBlocked,
         DiagnosisVerdict.tlsBlocked,
         DiagnosisVerdict.trafficBlocked,
         DiagnosisVerdict.addressFrozen,
@@ -37,11 +38,19 @@ void main() {
   });
 
   group('actionFor', () {
-    test('every verdict but the frozen address and the new keys has a button', () {
+    test('every verdict but self-resolved, no-saved-DNS, port-blocked, and frozen has an action', () {
+      const noAction = {
+        DiagnosisVerdict.addressFrozen,
+        DiagnosisVerdict.keysUpdated,
+        DiagnosisVerdict.dnsSilent,
+        DiagnosisVerdict.dnsLying,
+        DiagnosisVerdict.sniBlocked,
+        DiagnosisVerdict.dnsNoSavedAddress,
+        DiagnosisVerdict.portBlocked,
+      };
       for (final verdict in DiagnosisVerdict.values) {
         final action = ConnectionDoctor.actionFor(verdict, systemSettings: true);
-        final expectNone = verdict == DiagnosisVerdict.addressFrozen || verdict == DiagnosisVerdict.keysUpdated;
-        expect(action == DoctorAction.none, expectNone, reason: verdict.name);
+        expect(action == DoctorAction.none, noAction.contains(verdict), reason: verdict.name);
       }
     });
 

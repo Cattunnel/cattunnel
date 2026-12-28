@@ -4,10 +4,13 @@ import 'package:trusttunnel/common/error/model/presentation_field.dart';
 import 'package:trusttunnel/common/utils/validation_utils.dart';
 import 'package:trusttunnel/data/model/server.dart';
 import 'package:trusttunnel/data/model/server_data.dart';
+import 'package:trusttunnel/data/model/vpn_protocol.dart';
 import 'package:vpn_plugin/domain/cattail_settings.dart';
 import 'package:vpn_plugin/domain/configuration_codec.dart';
 import 'package:vpn_plugin/domain/desync_string.dart';
+import 'package:vpn_plugin/domain/pad_scheme.dart';
 import 'package:vpn_plugin/domain/rotation_addresses.dart';
+import 'package:vpn_plugin/domain/xmux_settings.dart';
 
 abstract class ServerDetailsService {
   List<PresentationField> validateData({
@@ -47,12 +50,14 @@ class ServerDetailsServiceImpl implements ServerDetailsService {
       _validateAntiDpiDesync(data),
     );
 
-    _addIfNotNull(
-      fields,
-      _validateServerAddress(
-        data.ipAddress,
-      ),
-    );
+    if (!data.isP2p || data.ipAddress.trim().isNotEmpty) {
+      _addIfNotNull(
+        fields,
+        _validateServerAddress(
+          data.ipAddress,
+        ),
+      );
+    }
 
     _addIfNotNull(
       fields,
@@ -112,12 +117,22 @@ class ServerDetailsServiceImpl implements ServerDetailsService {
       fields.add(_getFieldWrongValue(PresentationFieldName.rotationTerm));
     }
 
-    // CatTail needs its ports and key to dial.
-    if (data.cattailEnabled &&
+    // CatTail needs its ports and key to dial (CONNECT over HTTP/2 only).
+    if (data.vpnProtocol == VpnProtocol.http2 &&
+        !data.xhttpEnabled &&
+        data.cattailEnabled &&
         (CattailSettings.normalizePorts(data.cattailPorts) == null ||
             !CattailSettings.isValidKey(data.cattailKey.trim()) ||
             CattailSettings.normalizePattern(data.cattailPattern) == null)) {
       fields.add(_getFieldWrongValue(PresentationFieldName.cattail));
+    }
+
+    // PAD scheme (tag 0x73): validate against cattunnel-pad rules and bounds.
+    if (data.vpnProtocol == VpnProtocol.http2) {
+      final rawScheme = data.transportTuning.padScheme.trim();
+      if (rawScheme.isNotEmpty && !PadScheme.parse(rawScheme).isValid) {
+        fields.add(_getFieldWrongValue(PresentationFieldName.padScheme));
+      }
     }
 
     _addIfNotNull(
@@ -138,11 +153,15 @@ class ServerDetailsServiceImpl implements ServerDetailsService {
       outOfRange =
           outOfRange ||
           data.h2PaddingFramesMin < 0 ||
-          data.h2PaddingFramesMin > ConfigurationCodecKeys.h2PaddingFramesMinMax;
+          data.h2PaddingFramesMin > ConfigurationCodecKeys.h2PaddingFramesMinMax ||
+          data.h2PaddingFramesMin > data.h2PaddingFrames;
       outOfRange =
           outOfRange || data.h2PaddingMinBytes < 0 || data.h2PaddingMinBytes > ConfigurationCodecKeys.h2PaddingBytesMax;
       outOfRange =
-          outOfRange || data.h2PaddingMaxBytes < 0 || data.h2PaddingMaxBytes > ConfigurationCodecKeys.h2PaddingBytesMax;
+          outOfRange ||
+          data.h2PaddingMaxBytes < 0 ||
+          data.h2PaddingMaxBytes > ConfigurationCodecKeys.h2PaddingBytesMax ||
+          data.h2PaddingMinBytes > data.h2PaddingMaxBytes;
       outOfRange =
           outOfRange ||
           data.h2PaddingStreamBytes < 0 ||
@@ -151,6 +170,22 @@ class ServerDetailsServiceImpl implements ServerDetailsService {
           outOfRange ||
           data.h2PaddingSessionBytes < 0 ||
           data.h2PaddingSessionBytes > ConfigurationCodecKeys.h2PaddingBytesBudgetMax;
+    }
+
+    if (data.vpnProtocol == VpnProtocol.http2 && data.xhttpEnabled) {
+      outOfRange =
+          outOfRange || data.xhttpPadFrames < 0 || data.xhttpPadFrames > ConfigurationCodecKeys.xhttpPadFramesMax;
+      if (data.xhttpPadFrames > 0) {
+        outOfRange =
+            outOfRange ||
+            data.xhttpPadMinBytes < 0 ||
+            data.xhttpPadMinBytes > ConfigurationCodecKeys.xhttpPadBytesMax ||
+            data.xhttpPadMaxBytes < 0 ||
+            data.xhttpPadMaxBytes > ConfigurationCodecKeys.xhttpPadBytesMax ||
+            data.xhttpPadMinBytes > data.xhttpPadMaxBytes ||
+            data.xhttpPadBudget < 0 ||
+            data.xhttpPadBudget > ConfigurationCodecKeys.xhttpPadBudgetMax;
+      }
     }
 
     outOfRange =
@@ -162,12 +197,60 @@ class ServerDetailsServiceImpl implements ServerDetailsService {
         data.sessionLifetimeSecs < 0 ||
         data.sessionLifetimeSecs > ConfigurationCodecKeys.sessionLifetimeSecsMax;
 
+    final limits = data.transportLimits;
+    final tuning = data.transportTuning;
+    final frameCeil = data.xhttpEnabled ? limits.xhttpUploadFrame : limits.connectUploadFrame;
+    final frameVal = data.xhttpEnabled ? tuning.xhttpUploadFrame : tuning.connectUploadFrame;
+    outOfRange = outOfRange || frameVal < UploadFrameBounds.minBytes || frameVal > frameCeil;
+
+    final xCeil = (data.xhttpEnabled ? limits.xhttpXmux : limits.connectXmux).normalize(isXhttp: data.xhttpEnabled);
+    final xVal = data.xhttpEnabled ? tuning.xhttpXmux : tuning.connectXmux;
+    outOfRange =
+        outOfRange ||
+        xVal.connsMin < XmuxSettings.connsMinBound ||
+        xVal.connsMax > xCeil.connsMax ||
+        xVal.connsMin > xVal.connsMax ||
+        xVal.handshakePauseMinMs < xCeil.handshakePauseMinMs ||
+        xVal.handshakePauseMaxMs > XmuxSettings.pauseMaxMsBound ||
+        xVal.handshakePauseMinMs > xVal.handshakePauseMaxMs ||
+        xVal.handshakesPerMin < XmuxSettings.handshakesPerMinMinBound ||
+        xVal.handshakesPerMin > xCeil.handshakesPerMin;
+    if (xCeil.streamsMax > 0) {
+      outOfRange =
+          outOfRange ||
+          xVal.streamsMin < XmuxSettings.streamsMinBound ||
+          xVal.streamsMax > xCeil.streamsMax ||
+          xVal.streamsMin > xVal.streamsMax;
+    } else if (xVal.streamsMin != 0 || xVal.streamsMax != 0) {
+      outOfRange =
+          outOfRange ||
+          xVal.streamsMin < XmuxSettings.streamsMinBound ||
+          xVal.streamsMax > XmuxSettings.streamsMaxBound ||
+          xVal.streamsMin > xVal.streamsMax;
+    }
+    if (xCeil.tlsLifetimeMaxSecs > 0) {
+      outOfRange =
+          outOfRange ||
+          xVal.tlsLifetimeMinSecs < xCeil.tlsLifetimeMinSecs ||
+          xVal.tlsLifetimeMaxSecs > xCeil.tlsLifetimeMaxSecs ||
+          xVal.tlsLifetimeMinSecs > xVal.tlsLifetimeMaxSecs;
+    } else if (xVal.tlsLifetimeMinSecs != 0 || xVal.tlsLifetimeMaxSecs != 0) {
+      outOfRange =
+          outOfRange ||
+          xVal.tlsLifetimeMinSecs < XmuxSettings.lifetimeMinSecsBound ||
+          xVal.tlsLifetimeMaxSecs > XmuxSettings.lifetimeMaxSecsBound ||
+          xVal.tlsLifetimeMinSecs > xVal.tlsLifetimeMaxSecs;
+    }
+
     if (outOfRange) {
       return _getFieldOutOfBounds(PresentationFieldName.expertSettings);
     }
 
     // The XHTTP path is a path: the engine refuses a prefix without a slash.
-    if (data.xhttpEnabled && data.xhttpPath.isNotEmpty && !data.xhttpPath.startsWith('/')) {
+    if (data.vpnProtocol == VpnProtocol.http2 &&
+        data.xhttpEnabled &&
+        data.xhttpPath.isNotEmpty &&
+        !data.xhttpPath.startsWith('/')) {
       return _getFieldWrongValue(PresentationFieldName.expertSettings);
     }
 

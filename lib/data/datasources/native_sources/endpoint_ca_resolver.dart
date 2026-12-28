@@ -1,7 +1,4 @@
-import 'package:shared_preferences/shared_preferences.dart';
 import 'package:trusttunnel/data/model/server_data.dart';
-import 'package:trusttunnel/feature/security/domain/security_platform.dart';
-import 'package:trusttunnel/feature/security/domain/security_settings.dart';
 
 /// Picks the CA store the VPN engine verifies an endpoint against.
 ///
@@ -16,10 +13,19 @@ import 'package:trusttunnel/feature/security/domain/security_settings.dart';
 ///     explicitly allowed user CAs in the Cyber security section;
 ///  3. otherwise empty - the engine's default behavior.
 class EndpointCaResolver {
-  final SharedPreferences _preferences;
+  final bool Function() _isTrustUserCasEnabled;
+  final Future<String?> Function() _loadSystemCaBundle;
   String? _systemBundle;
 
-  EndpointCaResolver({required SharedPreferences preferences}) : _preferences = preferences;
+  EndpointCaResolver({
+    bool Function()? isTrustUserCasEnabled,
+    Future<String?> Function()? loadSystemCaBundle,
+  }) : _isTrustUserCasEnabled = isTrustUserCasEnabled ?? _neverTrustUserCas,
+       _loadSystemCaBundle = loadSystemCaBundle ?? _noSystemBundle;
+
+  static bool _neverTrustUserCas() => false;
+
+  static Future<String?> _noSystemBundle() async => null;
 
   Future<String> certificateFor(ServerData server) async {
     final own = server.certificate?.data;
@@ -27,12 +33,12 @@ class EndpointCaResolver {
       return own;
     }
 
-    if (SecuritySettings(_preferences).trustUserCas) {
+    if (_isTrustUserCasEnabled()) {
       return '';
     }
 
     // Built once per process from the device's live store; Android CA
     // updates show up after the next app restart.
-    return _systemBundle ??= await SecurityPlatform.systemCaBundle() ?? '';
+    return _systemBundle ??= await _loadSystemCaBundle() ?? '';
   }
 }

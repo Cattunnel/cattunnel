@@ -3,8 +3,10 @@ import 'package:trusttunnel/data/model/server_data.dart';
 import 'package:trusttunnel/data/model/vpn_configuration_log_level.dart';
 import 'package:trusttunnel/data/model/vpn_log.dart';
 import 'package:trusttunnel/data/model/vpn_state.dart';
+import 'package:vpn_plugin/models/chain_hop_event.dart';
 import 'package:vpn_plugin/models/connect_failure.dart';
 import 'package:vpn_plugin/models/net_diagnostic.dart';
+import 'package:vpn_plugin/platform_api.g.dart' as p;
 
 /// {@template vpn_data_source}
 /// Low-level abstraction over the VPN platform/backend.
@@ -49,6 +51,20 @@ abstract class VpnDataSource {
   /// The ping of the endpoint the engine picked, see VpnPlugin.tunnelPings.
   Stream<int> get tunnelPings;
 
+  /// Where the server being connected to was reached with the right
+  /// certificate, see VpnPlugin.endpointAddresses.
+  Stream<String> get endpointAddresses;
+
+  /// Where the home server (P2P) answered, see VpnPlugin.p2pAddresses.
+  /// Never write this value to logs or problem reports.
+  Stream<String> get p2pAddresses;
+
+  /// Per-hop state changes for a two-hop chain, see VpnPlugin.hopStates.
+  Stream<ChainHopState> get hopStates;
+
+  /// Per-hop failure codes for a two-hop chain, see VpnPlugin.hopFailures.
+  Stream<ChainHopFailure> get hopFailures;
+
   /// {@template vpn_data_source_start}
   /// Starts the VPN session using the provided configuration inputs.
   ///
@@ -59,9 +75,27 @@ abstract class VpnDataSource {
   ///
   /// This method completes when the start request has been issued to the backend,
   /// not necessarily when the VPN reaches a connected state.
+  ///
+  /// [lastKnownAddress] is the "IP:port" to try once when the server's name
+  /// leads nowhere or to a wrong certificate.
   /// {@endtemplate}
   Future<void> start({
     required ServerData server,
+    String lastKnownAddress = '',
+    required RoutingProfileData routingProfile,
+    required List<String> excludedRoutes,
+    required VpnConfigurationLogLevel logLevel,
+  });
+
+  /// Starts a two-hop VPN chain: [firstServer] is hop 1 (no TUN, loopback
+  /// SOCKS5) and [server] is hop 2 (holds TUN, routes through hop 1).
+  Future<void> startChain({
+    required ServerData firstServer,
+    String firstLastKnownAddress = '',
+    List<String> firstHopAddresses = const [],
+    required ServerData server,
+    String lastKnownAddress = '',
+    bool secondHopPadOff = false,
     required RoutingProfileData routingProfile,
     required List<String> excludedRoutes,
     required VpnConfigurationLogLevel logLevel,
@@ -122,4 +156,7 @@ abstract class VpnDataSource {
   /// the most recent state known to the platform.
   /// {@endtemplate}
   Future<VpnState> requestState();
+
+  /// Active loopback SOCKS5 proxy for app-internal HTTP requests while VPN is connected.
+  Future<p.AppProxyInfo?> getAppProxyInfo();
 }

@@ -3,7 +3,7 @@ import 'dart:math' as math;
 import 'dart:ui' as ui;
 
 import 'package:flutter/material.dart';
-import 'package:trusttunnel/widgets/y2k/y2k_widgets.dart';
+import 'package:trusttunnel/widgets/y2k/y2k_style.dart';
 
 /// Marsik's picture. In the «Y2K» style he is «кибермарсик»: a hologram of
 /// himself, see [CyberMarsik]; in the other styles the plain image.
@@ -38,7 +38,7 @@ class CyberMarsik extends StatefulWidget {
   State<CyberMarsik> createState() => _CyberMarsikState();
 }
 
-class _CyberMarsikState extends State<CyberMarsik> with SingleTickerProviderStateMixin {
+class _CyberMarsikState extends State<CyberMarsik> with SingleTickerProviderStateMixin, WidgetsBindingObserver {
   late final AnimationController _appear = AnimationController(
     vsync: this,
     duration: const Duration(milliseconds: 900),
@@ -49,6 +49,12 @@ class _CyberMarsikState extends State<CyberMarsik> with SingleTickerProviderStat
   bool _still = false;
 
   @override
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addObserver(this);
+  }
+
+  @override
   void didChangeDependencies() {
     super.didChangeDependencies();
     final still = MediaQuery.of(context).disableAnimations;
@@ -56,28 +62,47 @@ class _CyberMarsikState extends State<CyberMarsik> with SingleTickerProviderStat
     _still = still;
     if (still) {
       _appear.value = 1;
+    } else if (!_appear.isAnimating && !_appear.isCompleted) {
+      unawaited(_appear.forward());
+    }
+    _syncGlitch();
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) => _syncGlitch();
+
+  bool get _visible {
+    final state = WidgetsBinding.instance.lifecycleState;
+
+    return state == null || state == AppLifecycleState.resumed;
+  }
+
+  void _syncGlitch() {
+    if (_still || !_visible) {
       _glitchTimer?.cancel();
       _glitchTimer = null;
-    } else {
-      unawaited(_appear.forward());
+      if (_glitch && mounted) setState(() => _glitch = false);
+    } else if (_glitchTimer == null) {
       _scheduleGlitch();
     }
   }
 
   void _scheduleGlitch() {
     _glitchTimer?.cancel();
+    if (_still || !_visible) return;
     _glitchTimer = Timer(Duration(milliseconds: 3500 + _random.nextInt(5000)), () async {
-      if (!mounted) return;
+      if (!mounted || _still || !_visible) return;
       setState(() => _glitch = true);
       await Future<void>.delayed(Duration(milliseconds: 70 + _random.nextInt(90)));
       if (!mounted) return;
       setState(() => _glitch = false);
-      _scheduleGlitch();
+      if (!_still && _visible) _scheduleGlitch();
     });
   }
 
   @override
   void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
     _glitchTimer?.cancel();
     _appear.dispose();
     super.dispose();

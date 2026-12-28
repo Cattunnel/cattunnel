@@ -36,6 +36,11 @@ Modifications made by the CatTunnel authors include, but are not limited to:
 - Anti-DPI: an own build of the native engine (tools/engine_native) that
   sends the TLS ClientHello with ByeDPI-style techniques, including a custom
   split string; a ClientHello fingerprint per server.
+- TLS 1.3 record padding: the native engine links a patched BoringSSL recipe
+  (boring-2026-05-08-pad1, adding SSL_set_record_padding_callback via
+  24_tls13_record_padding.patch in the NativeLibsCommon boringssl Conan recipe,
+  exported outside this repository at engine build time; OpenSSL 4.0.2 is used
+  on mipsel routers).
 - Appearance: a dark theme derived from the original palette, and a
   «Cozy» style with a big connect button, session timer and server picker.
 
@@ -73,11 +78,31 @@ Third-party code and assets included in this repository:
   Project Authors) and M PLUS 1p (Copyright 2016 The M+ FONTS Project
   Authors), SIL Open Font License 1.1 (assets/licenses/font_citypop.txt),
   unmodified full files as published on Google Fonts.
+- assets/fonts/scenes/: Oranienbaum (Copyright 2012 Oleg Pospelov, Jovanny
+  Lemonad), unmodified; Golos Text (Copyright 2019 The Golos Text Project
+  Authors) and Sofia Sans Condensed (Copyright 2019 The Sofia Sans Project
+  Authors), static weights cut from the variable fonts and reduced to Latin and
+  Cyrillic with fontTools; SIL Open Font License 1.1
+  (assets/licenses/font_scenes.txt).
+- assets/scenes/: pictures of the Compartment, Aero 2 and Radio set styles,
+  rendered from our own shaders; Marsik is our own illustration.
 - packages/window_manager: from leanflutter/window_manager, Copyright (c) 2022
   LiJianying, MIT License (packages/window_manager/LICENSE), as carried by the
   upstream repository.
 - assets/video/marsik_intro.mp4: Marsik's intro film, generated with Google
   Veo (Gemini) from our own illustrations.
+- assets/backgrounds/nature/nature_01/: background scene for the «Cozy» style,
+  built from "Pine trees by the mountain lake (Unsplash)" by Anne Kaercher
+  (https://commons.wikimedia.org/wiki/File:Pine_trees_by_the_mountain_lake_(Unsplash).jpg,
+  CC0 1.0). Layers L1..L4 were separated using Google image generation under
+  the Gemini API Additional Terms of Service (see assets/licenses/backgrounds.txt).
+- assets/backgrounds/japan/japan_01/, japan_06/, japan_10/: background scenes for the «Cozy»
+  style, built from photos by lumoplank on Wikimedia Commons (CC0), layers made
+  the same way as nature_01 (see assets/licenses/backgrounds.txt).
+- assets/backgrounds/sky/sky_02/: background scene for the «Cozy» style, built from
+  a photo by MaxwellFury on Flickr (CC0 1.0), layers made the same way as nature_01.
+- The `image` Dart package (MIT License) is used directly to orient and resize
+  a user-selected background photo locally on the device.
 - The Linux build links the Dart packages dbus, gtk and nm (Canonical,
   Mozilla Public License 2.0) unmodified; their source is available on
   pub.dev.

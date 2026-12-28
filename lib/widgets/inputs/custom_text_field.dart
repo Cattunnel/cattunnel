@@ -27,6 +27,7 @@ class CustomTextField extends StatefulWidget {
   final ValueChanged<String>? onChanged;
   final SpellCheckService? spellCheckService;
   final Widget? counter;
+  final FocusNode? focusNode;
 
   const CustomTextField({
     super.key,
@@ -49,6 +50,7 @@ class CustomTextField extends StatefulWidget {
     this.validator,
     this.spellCheckService,
     this.counter,
+    this.focusNode,
     this.obscureText = false,
   }) : suffixIcon = null,
        assert(
@@ -77,6 +79,7 @@ class CustomTextField extends StatefulWidget {
     this.validator,
     this.spellCheckService,
     this.counter,
+    this.focusNode,
     this.obscureText = false,
   }) : showClearButton = false,
        assert(suffixIcon != null),
@@ -89,10 +92,23 @@ class CustomTextField extends StatefulWidget {
   State<CustomTextField> createState() => _CustomTextFieldState();
 }
 
+class _TextChangedProxy {
+  ValueChanged<String>? handler;
+  void call(String value) => handler?.call(value);
+}
+
+class _TextValidatorProxy {
+  String? Function(String?)? handler;
+  String? call(String? value) => handler?.call(value);
+}
+
 class _CustomTextFieldState extends State<CustomTextField> {
-  late final TextEditingController _controller;
+  late TextEditingController _controller;
+  late bool _ownsController;
   late final FocusScopeNode _focusNode;
   late final ScrollController _scrollController;
+  final _onChangedProxy = _TextChangedProxy();
+  final _validatorProxy = _TextValidatorProxy();
 
   @override
   void initState() {
@@ -100,13 +116,26 @@ class _CustomTextFieldState extends State<CustomTextField> {
     _scrollController = ScrollController();
     // An externally supplied controller owns its own text - [widget.value]
     // only seeds/drives text for the self-managed (no controller) usage.
+    _ownsController = widget.controller == null;
     _controller = widget.controller ?? TextEditingController(text: widget.value ?? '');
     _focusNode = FocusScopeNode(traversalEdgeBehavior: TraversalEdgeBehavior.parentScope);
+    _onChangedProxy.handler = widget.onChanged;
+    _validatorProxy.handler = widget.validator;
   }
 
   @override
   void didUpdateWidget(CustomTextField oldWidget) {
     super.didUpdateWidget(oldWidget);
+    _onChangedProxy.handler = widget.onChanged;
+    _validatorProxy.handler = widget.validator;
+
+    if (oldWidget.controller != widget.controller) {
+      if (_ownsController) {
+        _controller.dispose();
+      }
+      _ownsController = widget.controller == null;
+      _controller = widget.controller ?? TextEditingController(text: widget.value ?? '');
+    }
 
     if (widget.controller != null) {
       return;
@@ -162,6 +191,7 @@ class _CustomTextFieldState extends State<CustomTextField> {
         listenable: _focusNode,
         builder: (context, child) => TextFormField(
           controller: _controller,
+          focusNode: widget.focusNode,
           enabled: widget.enabled,
           readOnly: widget.readOnly,
           scrollController: _scrollController,
@@ -172,12 +202,12 @@ class _CustomTextFieldState extends State<CustomTextField> {
           textAlignVertical: TextAlignVertical.center,
           inputFormatters: widget.inputFormatters,
           autovalidateMode: AutovalidateMode.always,
-          onChanged: widget.onChanged,
+          onChanged: widget.onChanged == null ? null : _onChangedProxy.call,
           minLines: widget.minLines,
           maxLines: widget.maxLines,
           maxLength: _focusNode.hasFocus ? widget.maxLength : null,
           keyboardType: widget.keyboardType,
-          validator: widget.validator,
+          validator: widget.validator == null ? null : _validatorProxy.call,
           spellCheckConfiguration: spellCheckConfig,
           decoration: InputDecoration(
             hintText: widget.hint,
@@ -202,8 +232,10 @@ class _CustomTextFieldState extends State<CustomTextField> {
 
   @override
   void dispose() {
+    _onChangedProxy.handler = null;
+    _validatorProxy.handler = null;
     // Dispose of only the controller created internally
-    if (widget.controller == null) {
+    if (_ownsController) {
       _controller.dispose();
     }
     _scrollController.dispose();

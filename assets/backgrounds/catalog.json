@@ -1,0 +1,89 @@
+{
+  "scenes": [
+    {
+      "id": "nature_01",
+      "category": "nature",
+      "titleRu": "Горное озеро",
+      "titleEn": "Mountain lake",
+      "focusX": 0.6,
+      "focusY": 0.48,
+      "preview": "assets/backgrounds/nature/nature_01/preview.webp",
+      "layers": [
+        { "file": "assets/backgrounds/nature/nature_01/L1.webp", "depth": 2.0 },
+        { "file": "assets/backgrounds/nature/nature_01/L2.webp", "depth": 6.0 },
+        { "file": "assets/backgrounds/nature/nature_01/L3.webp", "depth": 11.0 },
+        { "file": "assets/backgrounds/nature/nature_01/L4.webp", "depth": 17.0 }
+      ]
+    },
+    {
+      "id": "nature_04",
+      "category": "nature",
+      "titleRu": "Лесной водопад",
+      "titleEn": "Forest waterfall",
+      "focusX": 0.5,
+      "focusY": 0.48,
+      "preview": "assets/backgrounds/nature/nature_04/preview.webp",
+      "layers": [
+        { "file": "assets/backgrounds/nature/nature_04/L1.webp", "depth": 2.0 },
+        { "file": "assets/backgrounds/nature/nature_04/L2.webp", "depth": 9.5 },
+        { "file": "assets/backgrounds/nature/nature_04/L3.webp", "depth": 17.0 }
+      ]
+    },
+    {
+      "id": "japan_01",
+      "category": "japan",
+      "titleRu": "Фудзи в клёнах",
+      "titleEn": "Fuji in maples",
+      "focusX": 0.56,
+      "focusY": 0.32,
+      "preview": "assets/backgrounds/japan/japan_01/preview.webp",
+      "layers": [
+        { "file": "assets/backgrounds/japan/japan_01/L1.webp", "depth": 2.0 },
+        { "file": "assets/backgrounds/japan/japan_01/L2.webp", "depth": 8.0 },
+        { "file": "assets/backgrounds/japan/japan_01/L3.webp", "depth": 15.0 }
+      ]
+    },
+    {
+      "id": "japan_06",
+      "category": "japan",
+      "titleRu": "Лунный мост",
+      "titleEn": "Moon bridge",
+      "focusX": 0.5,
+      "focusY": 0.45,
+      "preview": "assets/backgrounds/japan/japan_06/preview.webp",
+      "layers": [
+        { "file": "assets/backgrounds/japan/japan_06/L1.webp", "depth": 2.0 },
+        { "file": "assets/backgrounds/japan/japan_06/L2.webp", "depth": 8.0 },
+        { "file": "assets/backgrounds/japan/japan_06/L3.webp", "depth": 15.0 }
+      ]
+    },
+    {
+      "id": "japan_10",
+      "category": "japan",
+      "titleRu": "Фудзи вечером",
+      "titleEn": "Fuji at dusk",
+      "focusX": 0.53,
+      "focusY": 0.42,
+      "preview": "assets/backgrounds/japan/japan_10/preview.webp",
+      "layers": [
+        { "file": "assets/backgrounds/japan/japan_10/L1.webp", "depth": 2.0 },
+        { "file": "assets/backgrounds/japan/japan_10/L2.webp", "depth": 8.0 },
+        { "file": "assets/backgrounds/japan/japan_10/L3.webp", "depth": 15.0 }
+      ]
+    },
+    {
+      "id": "sky_02",
+      "category": "sky",
+      "titleRu": "Кучевые облака",
+      "titleEn": "Cumulus clouds",
+      "focusX": 0.62,
+      "focusY": 0.5,
+      "preview": "assets/backgrounds/sky/sky_02/preview.webp",
+      "layers": [
+        { "file": "assets/backgrounds/sky/sky_02/L1.webp", "depth": 2.0 },
+        { "file": "assets/backgrounds/sky/sky_02/L2.webp", "depth": 8.0 },
+        { "file": "assets/backgrounds/sky/sky_02/L3.webp", "depth": 15.0 }
+      ]
+    }
+  ]
+}

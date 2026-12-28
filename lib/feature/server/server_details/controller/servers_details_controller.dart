@@ -5,12 +5,15 @@ import 'package:trusttunnel/common/error/model/presentation_code_exception.dart'
 import 'package:trusttunnel/common/error/model/presentation_exception.dart';
 import 'package:trusttunnel/common/error/model/presentation_field.dart';
 import 'package:trusttunnel/common/models/value_data.dart';
+import 'package:trusttunnel/data/model/server.dart';
+import 'package:trusttunnel/data/model/server_p2p_data.dart';
 import 'package:trusttunnel/data/model/vpn_protocol.dart';
 import 'package:trusttunnel/data/repository/routing_repository.dart';
 import 'package:trusttunnel/data/repository/server_repository.dart';
 import 'package:trusttunnel/feature/server/server_details/controller/servers_details_states.dart';
 import 'package:trusttunnel/feature/server/server_details/domain/service/server_details_service.dart';
 import 'package:vpn_plugin/domain/desync_string.dart';
+import 'package:vpn_plugin/domain/xmux_settings.dart';
 
 /// {@template products_controller}
 /// Controller for managing products and purchase operations.
@@ -29,10 +32,17 @@ final class ServerDetailsController extends BaseStateController<ServerDetailsSta
   String? _replacingServerName;
   String? _replacingServerAddress;
 
+  /// Matching manual server waiting for the user to choose "Update" or "Add as new".
+  Server? _pendingDuplicate;
+  Set<String> _existingServerNames = const {};
+
   /// The old address of the manual server a new link is about to update
   /// (null when adding a new server or editing one) - for the "port
   /// updated 8443 -> 9443" snackbar.
   String? get replacedAddress => _replacingServerAddress;
+
+  /// Name of the matching manual server when the import duplicate prompt is pending.
+  String? get pendingDuplicateServerName => _pendingDuplicate?.serverData.name;
 
   /// {@macro products_controller}
   ServerDetailsController({
@@ -64,30 +74,26 @@ final class ServerDetailsController extends BaseStateController<ServerDetailsSta
           String serverName = state.data.name.trim();
           String routingProfileId = state.data.routingProfileId;
           final servers = await _repository.getAllServers();
+          _existingServerNames = servers.map((server) => server.serverData.name).toSet();
           final replacing = _detailsService.findServerToReplace(state.data, servers);
 
           if (replacing != null) {
-            // Keep the user's name and routing choice for that server; take
-            // everything else (address/port, DNS, ...) from the new link.
-            _replacingServerId = replacing.id;
-            _replacingServerName = replacing.serverData.name;
-            _replacingServerAddress = replacing.serverData.ipAddress;
-            serverName = replacing.serverData.name;
-            routingProfileId = replacing.serverData.routingProfileId;
+            _pendingDuplicate = replacing;
           } else if (serverName.isNotEmpty) {
             serverName = _detailsService.fallbackDuplicateNames(
               serverName,
-              servers.map((server) => server.serverData.name).toSet(),
+              _existingServerNames,
             );
           }
 
+          final resolvedData = state.data.copyWith(
+            name: serverName,
+            routingProfileId: routingProfileId,
+          );
           setState(
             ServerDetailsState.idle(
-              data: state.data.copyWith(
-                name: serverName,
-                routingProfileId: routingProfileId,
-              ),
-              initialData: state.initialData,
+              data: resolvedData,
+              initialData: resolvedData,
               fieldErrors: state.fieldErrors,
               routingProfiles: profiles,
             ),
@@ -115,6 +121,63 @@ final class ServerDetailsController extends BaseStateController<ServerDetailsSta
       completionHandler: _onCompleted,
     );
   }
+
+  void resolveDuplicateAsUpdate() => handle(
+    () {
+      final replacing = _pendingDuplicate;
+      if (replacing == null) return;
+      _pendingDuplicate = null;
+      _replacingServerId = replacing.id;
+      _replacingServerName = replacing.serverData.name;
+      _replacingServerAddress = replacing.serverData.ipAddress;
+      final incomingName = state.data.name.trim();
+      final updatedName = incomingName.isNotEmpty
+          ? _detailsService.fallbackDuplicateNames(
+              incomingName,
+              _existingServerNames.difference({replacing.serverData.name}),
+            )
+          : replacing.serverData.name;
+      final nextData = state.data.copyWith(
+        name: updatedName,
+        routingProfileId: replacing.serverData.routingProfileId,
+      );
+      setState(
+        ServerDetailsState.idle(
+          data: nextData,
+          initialData: nextData,
+          fieldErrors: state.fieldErrors,
+          routingProfiles: state.routingProfiles,
+        ),
+      );
+    },
+    errorHandler: _onError,
+    completionHandler: _onCompleted,
+  );
+
+  void resolveDuplicateAsNew() => handle(
+    () {
+      if (_pendingDuplicate == null) return;
+      _pendingDuplicate = null;
+      _replacingServerId = null;
+      _replacingServerName = null;
+      _replacingServerAddress = null;
+      var serverName = state.data.name.trim();
+      if (serverName.isNotEmpty) {
+        serverName = _detailsService.fallbackDuplicateNames(serverName, _existingServerNames);
+      }
+      final nextData = state.data.copyWith(name: serverName);
+      setState(
+        ServerDetailsState.idle(
+          data: nextData,
+          initialData: nextData,
+          fieldErrors: state.fieldErrors,
+          routingProfiles: state.routingProfiles,
+        ),
+      );
+    },
+    errorHandler: _onError,
+    completionHandler: _onCompleted,
+  );
 
   void pickPemCertificate() => handle(
     () async {
@@ -164,6 +227,23 @@ final class ServerDetailsController extends BaseStateController<ServerDetailsSta
     completionHandler: _onCompleted,
   );
 
+  void restorePemCertificate() => handle(
+    () async {
+      setState(
+        ServerDetailsState.idle(
+          data: state.data.copyWith(
+            certificate: ValueData(state.initialData.certificate),
+          ),
+          initialData: state.initialData,
+          fieldErrors: state.fieldErrors,
+          routingProfiles: state.routingProfiles,
+        ),
+      );
+    },
+    errorHandler: _onError,
+    completionHandler: _onCompleted,
+  );
+
   void dataChanged({
     String? serverName,
     String? ipAddress,
@@ -198,6 +278,11 @@ final class ServerDetailsController extends BaseStateController<ServerDetailsSta
     bool? xhttpEnabled,
     String? xhttpPath,
     bool? xhttpEncryptionEnabled,
+    int? xhttpPadFrames,
+    int? xhttpPadMinBytes,
+    int? xhttpPadMaxBytes,
+    int? xhttpPadBudget,
+    TransportTuning? transportTuning,
     bool? blockQuic,
     bool? ruExit,
     String? pathToPemFile,
@@ -206,8 +291,16 @@ final class ServerDetailsController extends BaseStateController<ServerDetailsSta
     List<String>? dnsServers,
     ValueData<String>? clientRandom,
     ValueData<String>? customSni,
+    ValueData<ServerP2pData?>? p2p,
   }) => handle(
     () {
+      final normalizedP2p = p2p == null
+          ? null
+          : ValueData(
+              p2p.value == null
+                  ? null
+                  : (p2p.value!.remember ? p2p.value : p2p.value!.copyWith(lastAddress: '', clearLastSeen: true)),
+            );
       setState(
         ServerDetailsState.idle(
           fieldErrors: state.fieldErrors,
@@ -250,10 +343,16 @@ final class ServerDetailsController extends BaseStateController<ServerDetailsSta
             xhttpEnabled: xhttpEnabled ?? state.data.xhttpEnabled,
             xhttpPath: xhttpPath ?? state.data.xhttpPath,
             xhttpEncryptionEnabled: xhttpEncryptionEnabled ?? state.data.xhttpEncryptionEnabled,
+            xhttpPadFrames: xhttpPadFrames ?? state.data.xhttpPadFrames,
+            xhttpPadMinBytes: xhttpPadMinBytes ?? state.data.xhttpPadMinBytes,
+            xhttpPadMaxBytes: xhttpPadMaxBytes ?? state.data.xhttpPadMaxBytes,
+            xhttpPadBudget: xhttpPadBudget ?? state.data.xhttpPadBudget,
+            transportTuning: transportTuning ?? state.data.transportTuning,
             blockQuic: blockQuic ?? state.data.blockQuic,
             ruExit: ruExit ?? state.data.ruExit,
             tlsPrefix: const ValueData(null),
             customSni: customSni == null ? null : ValueData(customSni.value?.trim()),
+            p2p: normalizedP2p,
           ),
         ),
       );
@@ -287,13 +386,16 @@ final class ServerDetailsController extends BaseStateController<ServerDetailsSta
 
       final servers = await _repository.getAllServers();
 
+      final otherNames = servers.map((server) => server.serverData.name).toSet();
+      if (_serverId != null) {
+        otherNames.remove(state.initialData.name);
+      }
+      if (_replacingServerName != null) {
+        otherNames.remove(_replacingServerName);
+      }
       final List<PresentationField> filedErrors = _detailsService.validateData(
         data: state.data,
-        otherServersNames: servers.map((server) => server.serverData.name).toSet()
-          ..remove(
-            state.initialData.name,
-          )
-          ..remove(_replacingServerName),
+        otherServersNames: otherNames,
       );
 
       if (filedErrors.isEmpty) {
@@ -375,12 +477,15 @@ final class ServerDetailsController extends BaseStateController<ServerDetailsSta
     );
   }
 
-  Future<void> _onCompleted() async => setState(
-    ServerDetailsState.idle(
-      data: state.data,
-      initialData: state.initialData,
-      fieldErrors: state.fieldErrors,
-      routingProfiles: state.routingProfiles,
-    ),
-  );
+  Future<void> _onCompleted() async {
+    if (state.error != null) return;
+    setState(
+      ServerDetailsState.idle(
+        data: state.data,
+        initialData: state.initialData,
+        fieldErrors: state.fieldErrors,
+        routingProfiles: state.routingProfiles,
+      ),
+    );
+  }
 }

@@ -829,9 +829,15 @@ class _Cassette extends StatefulWidget {
   State<_Cassette> createState() => _CassetteState();
 }
 
-class _CassetteState extends State<_Cassette> with SingleTickerProviderStateMixin {
+class _CassetteState extends State<_Cassette> with SingleTickerProviderStateMixin, WidgetsBindingObserver {
   late final AnimationController _turn = AnimationController(vsync: this, duration: const Duration(seconds: 1));
   bool _reduce = false;
+
+  @override
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addObserver(this);
+  }
 
   Duration? get _period => switch (widget.state) {
     // Slower than a real reel on purpose: the owner found 0.65 s / 3.2 s
@@ -842,14 +848,19 @@ class _CassetteState extends State<_Cassette> with SingleTickerProviderStateMixi
   };
 
   void _sync() {
+    final lifecycle = WidgetsBinding.instance.lifecycleState;
+    final visible = lifecycle == null || lifecycle == AppLifecycleState.resumed;
     final period = _period;
-    if (period == null || _reduce) {
+    if (!visible || period == null || _reduce) {
       _turn.stop();
     } else {
       _turn.duration = period;
       if (!_turn.isAnimating) _turn.repeat();
     }
   }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) => _sync();
 
   @override
   void didChangeDependencies() {
@@ -869,6 +880,7 @@ class _CassetteState extends State<_Cassette> with SingleTickerProviderStateMixi
 
   @override
   void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
     _turn.dispose();
     super.dispose();
   }

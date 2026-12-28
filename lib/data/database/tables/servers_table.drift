@@ -1,6 +1,7 @@
 import '../secret_column.dart';
 import '../sni_pool_column.dart';
 import '../rotation_addresses_column.dart';
+import '../transport_tuning_column.dart';
 import 'protocols_table.drift';
 import 'routing_profiles_table.drift';
 import 'subscriptions_table.drift';
@@ -34,6 +35,12 @@ CREATE TABLE IF NOT EXISTS servers(
   xhttp_enabled BOOLEAN NOT NULL DEFAULT false,
   xhttp_path TEXT NOT NULL DEFAULT '',
   xhttp_server_key TEXT NOT NULL DEFAULT '',
+  xhttp_pad_frames INTEGER NOT NULL DEFAULT 0,
+  xhttp_pad_min_bytes INTEGER NOT NULL DEFAULT 16,
+  xhttp_pad_max_bytes INTEGER NOT NULL DEFAULT 128,
+  xhttp_pad_budget INTEGER NOT NULL DEFAULT 4096,
+  transport_tuning TEXT NOT NULL DEFAULT '' MAPPED BY `const TransportTuningColumn()`,
+  transport_limits TEXT NOT NULL DEFAULT '' MAPPED BY `const TransportTuningColumn()`,
   sni_pool TEXT NOT NULL DEFAULT '' MAPPED BY `const SniPoolColumn()`,
   rotation_addresses TEXT NOT NULL DEFAULT '' MAPPED BY `const RotationAddressesColumn()`,
   rotation_enabled BOOLEAN NOT NULL DEFAULT false,
@@ -50,6 +57,7 @@ CREATE TABLE IF NOT EXISTS servers(
   custom_sni TEXT,
   subscription_id INTEGER NULL,
   subscription_override BOOLEAN NOT NULL DEFAULT false,
+  missing_from_subscription BOOLEAN NOT NULL DEFAULT false,
   subscription_position INTEGER NULL,
   FOREIGN KEY (vpn_protocol_id) REFERENCES protocols(id),
   FOREIGN KEY (routing_profile_id) REFERENCES routing_profiles(id),

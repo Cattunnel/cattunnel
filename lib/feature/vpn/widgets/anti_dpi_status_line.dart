@@ -11,7 +11,10 @@ import 'package:trusttunnel/feature/vpn/widgets/vpn_scope.dart';
 /// no TTL, no SNI, no mode numbers - "the filter cuts the connection",
 /// "I remembered: this network needs the bypass".
 class AntiDpiStatusLine extends StatelessWidget {
-  const AntiDpiStatusLine({super.key});
+  /// Over a picture the theme's grey may not read; the picture's own colour.
+  final Color? color;
+
+  const AntiDpiStatusLine({super.key, this.color});
 
   @override
   Widget build(BuildContext context) => ListenableBuilder(
@@ -28,7 +31,7 @@ class AntiDpiStatusLine extends StatelessWidget {
               child: Text(
                 _text(context, _shown!),
                 textAlign: TextAlign.center,
-                style: context.textTheme.bodySmall?.copyWith(color: context.colors.neutralDark),
+                style: context.textTheme.bodySmall?.copyWith(color: color ?? context.colors.neutralDark),
               ),
             ),
     ),

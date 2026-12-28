@@ -57,8 +57,8 @@ bool SendCtrlC(DWORD pid) {
 
 }  // namespace
 
-CliProcess::CliProcess(std::filesystem::path log_path, StateCallback on_state, DiagnosticCallback on_diagnostic)
-    : m_log_path(std::move(log_path)), m_on_state(std::move(on_state)), m_on_diagnostic(std::move(on_diagnostic)) {}
+CliProcess::CliProcess(std::filesystem::path log_path, Callbacks callbacks)
+    : m_log_path(std::move(log_path)), m_callbacks(std::move(callbacks)) {}
 
 CliProcess::~CliProcess() { Stop(); }
 
@@ -161,6 +161,15 @@ void CliProcess::Stop(DWORD timeout_ms) {
     m_process = nullptr;
     m_job = nullptr;
     m_pid = 0;
+    {
+        std::lock_guard proxy_lock(m_app_proxy_mutex);
+        m_app_proxy.reset();
+    }
+}
+
+std::optional<cli_output::AppProxy> CliProcess::GetAppProxyInfo() const {
+    std::lock_guard lock(m_app_proxy_mutex);
+    return m_app_proxy;
 }
 
 bool CliProcess::IsRunning() {
@@ -200,20 +209,61 @@ void CliProcess::ReadOutput(HANDLE pipe, HANDLE process, std::filesystem::path c
         std::error_code ignored;
         std::filesystem::remove(config_path, ignored);
     }
-    m_on_state(State::kDisconnected);
+    {
+        std::lock_guard proxy_lock(m_app_proxy_mutex);
+        m_app_proxy.reset();
+    }
+    if (m_callbacks.on_exit) {
+        m_callbacks.on_exit();
+    } else if (m_callbacks.on_state) {
+        m_callbacks.on_state(State::kDisconnected);
+    }
 }
 
 void CliProcess::HandleLine(const std::string& line, bool& config_deleted, const std::filesystem::path& config_path) {
-    AppendLog(line);
+    // Intercept APP_PROXY lines before AppendLog so proxy credentials never enter client.log.
+    if (cli_output::IsAppProxyLine(line)) {
+        std::lock_guard proxy_lock(m_app_proxy_mutex);
+        m_app_proxy = cli_output::ParseAppProxy(line);
+        return;
+    }
 
-    if (m_on_diagnostic) {
+    // Never log ENDPOINT_ADDRESS / P2P_ADDRESS lines (especially home addresses).
+    if (!cli_output::IsAddressLine(line)) {
+        AppendLog(line);
+    }
+
+    if (m_callbacks.on_failure) {
+        if (auto failure = cli_output::ParseFailure(line)) {
+            m_callbacks.on_failure(std::move(*failure));
+        }
+    }
+
+    if (m_callbacks.on_diagnostic) {
         if (auto diagnostic = cli_output::ParseNetDiag(line)) {
-            m_on_diagnostic(diagnostic->raw);
+            m_callbacks.on_diagnostic(diagnostic->raw);
+        }
+    }
+
+    if (m_callbacks.on_address) {
+        if (auto address = cli_output::ParseEndpointAddress(line)) {
+            m_callbacks.on_address(std::move(*address));
+        }
+    }
+
+    if (m_callbacks.on_p2p_address) {
+        if (auto address = cli_output::ParseP2pAddress(line)) {
+            m_callbacks.on_p2p_address(std::move(*address));
         }
     }
 
     std::optional<State> state = ParseState(line);
     if (!state) return;
+
+    if (*state == State::kDisconnected) {
+        std::lock_guard proxy_lock(m_app_proxy_mutex);
+        m_app_proxy.reset();
+    }
 
     // The CLI parses its config once, before connecting: the first state
     // line means the password file isn't needed any more.
@@ -222,7 +272,9 @@ void CliProcess::HandleLine(const std::string& line, bool& config_deleted, const
         std::filesystem::remove(config_path, ignored);
         config_deleted = true;
     }
-    m_on_state(*state);
+    if (m_callbacks.on_state) {
+        m_callbacks.on_state(*state);
+    }
 }
 
 void CliProcess::AppendLog(const std::string& line) {

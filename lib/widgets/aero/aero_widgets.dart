@@ -1,16 +1,13 @@
 import 'dart:async';
-import 'dart:io';
 import 'dart:math' as math;
 import 'dart:ui' as ui;
 
-import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
-import 'package:flutter/scheduler.dart';
-import 'package:sensors_plus/sensors_plus.dart';
 import 'package:trusttunnel/common/assets/assets_images.dart';
 import 'package:trusttunnel/common/assets/font_families.dart';
 import 'package:trusttunnel/data/model/vpn_state.dart';
 import 'package:trusttunnel/widgets/aero/aero_scene.dart';
+import 'package:trusttunnel/widgets/parallax/parallax_motion.dart';
 
 export 'package:trusttunnel/widgets/aero/aero_scene.dart' show AeroPhase, AeroScene;
 
@@ -36,9 +33,13 @@ abstract final class AeroClock {
     _ => AeroPhase.night,
   };
 
-  static void start() {
+  static void refresh() {
     phase.value = phaseAt(DateTime.now());
-    _timer ??= Timer.periodic(const Duration(minutes: 1), (_) => phase.value = phaseAt(DateTime.now()));
+  }
+
+  static void start() {
+    refresh();
+    _timer ??= Timer.periodic(const Duration(minutes: 1), (_) => refresh());
   }
 
   static void stop() {
@@ -67,85 +68,6 @@ extension AeroContext on BuildContext {
   bool get isAeroNight => Theme.of(this).extension<AeroStyle>()?.night ?? false;
 }
 
-/// Phone tilt for the parallax, from the accelerometer, -1..1 on both axes.
-/// It drifts back to the middle when the phone is held still, so only
-/// movement shows. Only on Android/iOS; one sensor stream for all backdrops.
-abstract final class _Tilt {
-  static final value = ValueNotifier<Offset>(Offset.zero);
-  static StreamSubscription<AccelerometerEvent>? _sub;
-  static int _users = 0;
-  static Offset? _base;
-  static WidgetsBindingObserver? _lifecycle;
-  static bool _paused = false;
-
-  static bool get _supported => !kIsWeb && (Platform.isAndroid || Platform.isIOS);
-
-  static void attach() {
-    _users++;
-    if (_lifecycle == null) {
-      _lifecycle = _TiltObserver();
-      WidgetsBinding.instance.addObserver(_lifecycle!);
-    }
-    _subscribe();
-  }
-
-  /// Pauses the native sensor listener when the app goes into the
-  /// background: an event stream that is no longer seen still wakes the
-  /// CPU on Android (called from [_TiltObserver], for every backdrop).
-  static void _background() {
-    _paused = true;
-    unawaited(_sub?.cancel());
-    _sub = null;
-    _base = null;
-    value.value = Offset.zero;
-  }
-
-  static void _foreground() {
-    _paused = false;
-    if (_users > 0) _subscribe();
-  }
-
-  static void _subscribe() {
-    if (_sub != null || !_supported || _paused) return;
-    try {
-      _sub = accelerometerEventStream(samplingPeriod: SensorInterval.gameInterval).listen(
-        (e) {
-          final now = Offset(e.x, e.y);
-          final base = _base = _base == null ? now : Offset.lerp(_base, now, 0.02);
-          final d = now - base!;
-          value.value = Offset((d.dx / 2.5).clamp(-1.0, 1.0), (-d.dy / 2.5).clamp(-1.0, 1.0));
-        },
-        onError: (_) {},
-        cancelOnError: true,
-      );
-    } catch (_) {}
-  }
-
-  static void detach() {
-    _users--;
-    if (_users > 0) return;
-    if (_lifecycle != null) {
-      WidgetsBinding.instance.removeObserver(_lifecycle!);
-      _lifecycle = null;
-    }
-    unawaited(_sub?.cancel());
-    _sub = null;
-    _base = null;
-    value.value = Offset.zero;
-  }
-}
-
-class _TiltObserver with WidgetsBindingObserver {
-  @override
-  void didChangeAppLifecycleState(AppLifecycleState state) {
-    if (state == AppLifecycleState.resumed) {
-      _Tilt._foreground();
-    } else {
-      _Tilt._background();
-    }
-  }
-}
-
 /// The whole-screen «Аэро» landscape for the current [AeroClock] phase,
 /// alive (clouds, water, bubbles or fireflies, sun rays) and shifting by
 /// depth with the phone's tilt. [calm]: the version for the other screens -
@@ -161,56 +83,28 @@ class AeroBackdrop extends StatefulWidget {
 }
 
 class _AeroBackdropState extends State<AeroBackdrop> with SingleTickerProviderStateMixin, WidgetsBindingObserver {
-  late final Ticker _ticker = createTicker(_tick);
-  final _time = ValueNotifier<double>(0);
-  Offset _tilt = Offset.zero;
-  bool _still = false;
+  late final ParallaxMotion _motion = ParallaxMotion(vsync: this);
 
   @override
   void initState() {
     super.initState();
     WidgetsBinding.instance.addObserver(this);
-    _Tilt.attach();
+    _motion.attach();
   }
 
   @override
   void didChangeDependencies() {
     super.didChangeDependencies();
-    _still = MediaQuery.of(context).disableAnimations;
-    _syncTicker();
-  }
-
-  /// The sky is redrawn every frame while the app is visible; paused
-  /// (in the background, screen off, update sheet over the window) -
-  /// nothing to redraw, so the ticker stops and starts again on resume.
-  void _syncTicker() {
-    // null means the lifecycle has not fired yet (desktop appears to sit in
-    // that state at startup), so treat it as visible rather than frozen.
-    final hidden = WidgetsBinding.instance.lifecycleState == null
-        ? false
-        : WidgetsBinding.instance.lifecycleState != AppLifecycleState.resumed;
-    if (_still || hidden) {
-      _ticker.stop();
-    } else if (!_ticker.isActive) {
-      unawaited(_ticker.start());
-    }
+    _motion.updateStill(MediaQuery.of(context).disableAnimations);
   }
 
   @override
-  void didChangeAppLifecycleState(AppLifecycleState state) => _syncTicker();
-
-  void _tick(Duration elapsed) {
-    // Ease towards the tilt so the layers glide instead of jumping.
-    _tilt = Offset.lerp(_tilt, _Tilt.value.value, 0.08)!;
-    _time.value = elapsed.inMicroseconds / 1e6;
-  }
+  void didChangeAppLifecycleState(AppLifecycleState state) => _motion.syncTicker();
 
   @override
   void dispose() {
     WidgetsBinding.instance.removeObserver(this);
-    _ticker.dispose();
-    _time.dispose();
-    _Tilt.detach();
+    _motion.dispose();
     super.dispose();
   }
 
@@ -222,7 +116,7 @@ class _AeroBackdropState extends State<AeroBackdrop> with SingleTickerProviderSt
       children: [
         RepaintBoundary(
           child: ValueListenableBuilder<double>(
-            valueListenable: _time,
+            valueListenable: _motion.time,
             builder: (context, time, _) => CustomPaint(
               painter: AeroScenePainter(
                 scene: AeroScene.of(phase),
@@ -230,7 +124,7 @@ class _AeroBackdropState extends State<AeroBackdrop> with SingleTickerProviderSt
                 calm: widget.calm,
                 pixelRatio: MediaQuery.devicePixelRatioOf(context),
                 time: time,
-                tilt: _still ? Offset.zero : _tilt,
+                tilt: _motion.tilt,
               ),
             ),
           ),
@@ -401,8 +295,15 @@ class AeroConnectButton extends StatefulWidget {
   State<AeroConnectButton> createState() => _AeroConnectButtonState();
 }
 
-class _AeroConnectButtonState extends State<AeroConnectButton> with SingleTickerProviderStateMixin {
+class _AeroConnectButtonState extends State<AeroConnectButton>
+    with SingleTickerProviderStateMixin, WidgetsBindingObserver {
   late final AnimationController _spin = AnimationController(vsync: this, duration: const Duration(seconds: 6));
+
+  @override
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addObserver(this);
+  }
 
   @override
   void didChangeDependencies() {
@@ -416,11 +317,16 @@ class _AeroConnectButtonState extends State<AeroConnectButton> with SingleTicker
     if (oldWidget.state != widget.state) _syncSpin();
   }
 
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) => _syncSpin();
+
   /// Only the ring turns, and only while there is a ring (connected or
-  /// busy): an idle button draws no frames.
+  /// busy) and the app is visible: an idle or backgrounded button draws no frames.
   void _syncSpin() {
+    final lifecycle = WidgetsBinding.instance.lifecycleState;
+    final visible = lifecycle == null || lifecycle == AppLifecycleState.resumed;
     final ring = widget.state == VpnState.connected || widget.state == VpnState.connecting || _trouble;
-    if (!ring || MediaQuery.of(context).disableAnimations) {
+    if (!visible || !ring || MediaQuery.of(context).disableAnimations) {
       _spin.stop();
     } else if (!_spin.isAnimating) {
       unawaited(_spin.repeat());
@@ -429,6 +335,7 @@ class _AeroConnectButtonState extends State<AeroConnectButton> with SingleTicker
 
   @override
   void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
     _spin.dispose();
     super.dispose();
   }

@@ -10,6 +10,7 @@ import 'package:trusttunnel/feature/subscriptions/controller/subscriptions_contr
 import 'package:trusttunnel/feature/subscriptions/widgets/subscription_card.dart';
 import 'package:trusttunnel/feature/subscriptions/widgets/subscription_edit_dialog.dart';
 import 'package:trusttunnel/feature/subscriptions/widgets/subscription_poll_dialog.dart';
+import 'package:trusttunnel/feature/subscriptions/widgets/subscription_poll_format.dart';
 import 'package:trusttunnel/feature/subscriptions/widgets/subscription_share_dialog.dart';
 import 'package:trusttunnel/widgets/arb_parser/arb_parser.dart';
 import 'package:trusttunnel/widgets/buttons/custom_floating_action_button.dart';
@@ -59,9 +60,23 @@ class _SubscriptionsScreenState extends State<SubscriptionsScreen> {
     final error = _controller.state.error;
 
     if (error != null && mounted) {
-      context.showInfoSnackBar(message: context.ln.somethingWentWrongSnackbar);
+      final message = _errorMessage(context);
+      _lastRefreshedId = null;
+      context.showInfoSnackBar(message: message);
     }
   }
+
+  String _errorMessage(BuildContext context) {
+    final failedId = _lastRefreshedId;
+    final lastAttempt = failedId == null ? null : _pollLog.pollOf(failedId)?.attempts.lastOrNull;
+    if (lastAttempt != null) {
+      return '${lastAttempt.host}: ${subscriptionPollOutcomeLabel(context, lastAttempt)}';
+    }
+
+    return context.ln.somethingWentWrongSnackbar;
+  }
+
+  String? _lastRefreshedId;
 
   @override
   void dispose() {
@@ -100,7 +115,10 @@ class _SubscriptionsScreenState extends State<SubscriptionsScreen> {
                         refreshing: _controller.state.refreshingIds.contains(subscription.id),
                         poll: _pollLog.pollOf(subscription.id),
                         onShowPoll: () => _onShowPoll(context, subscription),
-                        onRefresh: () => _controller.refresh(subscription),
+                        onRefresh: () {
+                          _lastRefreshedId = subscription.id;
+                          _controller.refresh(subscription);
+                        },
                         onEdit: () => _onEdit(context, subscription),
                         onShare: () => showDialog<void>(
                           context: context,
@@ -150,6 +168,7 @@ class _SubscriptionsScreenState extends State<SubscriptionsScreen> {
       return;
     }
 
+    _lastRefreshedId = added.id;
     await _controller.refresh(added);
   }
 

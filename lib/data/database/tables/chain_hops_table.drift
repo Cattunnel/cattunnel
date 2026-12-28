@@ -1,0 +1,13 @@
+import 'chains_table.drift';
+import 'servers_table.drift';
+
+CREATE TABLE IF NOT EXISTS chain_hops(
+  chain_id INTEGER NOT NULL,
+  position INTEGER NOT NULL,
+  server_id INTEGER NULL,
+  server_name TEXT NOT NULL,
+  pad_off BOOLEAN NOT NULL DEFAULT false,
+  PRIMARY KEY (chain_id, position),
+  FOREIGN KEY (chain_id) REFERENCES chains(id) ON DELETE CASCADE,
+  FOREIGN KEY (server_id) REFERENCES servers(id) ON DELETE SET NULL
+) AS ChainHopRow;

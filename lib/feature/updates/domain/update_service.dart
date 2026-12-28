@@ -10,6 +10,7 @@ import 'package:path_provider/path_provider.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:trusttunnel/common/utils/direct_request_retry.dart';
 import 'package:trusttunnel/common/utils/limited_http.dart';
+import 'package:trusttunnel/common/utils/tunnel_http_client.dart';
 import 'package:trusttunnel/feature/updates/domain/app_update.dart';
 
 /// Where latest.json lives, given at build time only:
@@ -185,7 +186,7 @@ class UpdateService {
     dir.createSync(recursive: true);
     final file = File('${dir.path}/$_fileName');
 
-    final client = http.Client();
+    final client = TunnelHttpRouter.createClient();
     try {
       final response = await client.send(http.Request('GET', apk.url)).timeout(_checkTimeout);
       if (response.statusCode != 200) throw HttpException('APK: HTTP ${response.statusCode}');

@@ -54,7 +54,7 @@ std::optional<std::string> CliRunner::Start(const std::string& config, const std
 
     // Root-only config: it carries the VPN password.
     mkdir(paths_.state_dir.c_str(), 0700);
-    std::string config_path = paths_.state_dir + "/client.toml";
+    std::string config_path = paths_.state_dir + "/" + paths_.config_name;
     int cfd = open(config_path.c_str(), O_WRONLY | O_CREAT | O_TRUNC | O_CLOEXEC | O_NOFOLLOW, 0600);
     if (cfd < 0) return std::string("can't write the config: ") + strerror(errno);
     fchmod(cfd, 0600);
@@ -109,20 +109,22 @@ void CliRunner::Stop() {
     pid_ = -1;
     CloseOutput();
     state_ = CliState::kDisconnected;
-    unlink((paths_.state_dir + "/client.toml").c_str());
+    app_proxy_.reset();
+    unlink((paths_.state_dir + "/" + paths_.config_name).c_str());
 }
 
 bool CliRunner::ReapIfExited() {
     if (pid_ <= 0) return false;
     int status = 0;
     if (waitpid(pid_, &status, WNOHANG) != pid_) return false;
-    ReadOutput();
+    last_states_ = ReadOutput();
     AddRecord(Now() + " [info] === CatTunnel: the client exited with code " +
               std::to_string(WIFEXITED(status) ? WEXITSTATUS(status) : -1) + " ===");
     pid_ = -1;
     CloseOutput();
     state_ = CliState::kDisconnected;
-    unlink((paths_.state_dir + "/client.toml").c_str());
+    app_proxy_.reset();
+    unlink((paths_.state_dir + "/" + paths_.config_name).c_str());
     return true;
 }
 
@@ -151,13 +153,21 @@ std::optional<CliState> CliRunner::OnLine(const std::string& raw) {
     std::string line = raw;
     if (!line.empty() && line.back() == '\r') line.pop_back();
     if (line.empty()) return std::nullopt;
-    AddRecord(vpn_plugin::cli_output::ToRecord(line, Now()));
+    // Intercept APP_PROXY lines before AddRecord so proxy credentials never enter logs.
+    if (vpn_plugin::cli_output::IsAppProxyLine(line)) {
+        app_proxy_ = vpn_plugin::cli_output::ParseAppProxy(line);
+        return std::nullopt;
+    }
+    if (!vpn_plugin::cli_output::IsAddressLine(line)) AddRecord(vpn_plugin::cli_output::ToRecord(line, Now()));
     if (auto failure = vpn_plugin::cli_output::ParseFailure(line)) failures_.push_back(std::move(*failure));
     if (auto diagnostic = vpn_plugin::cli_output::ParseNetDiag(line)) {
         diagnostics_.push_back(std::move(diagnostic->raw));
     }
+    if (auto address = vpn_plugin::cli_output::ParseEndpointAddress(line)) addresses_.push_back(std::move(*address));
+    if (auto address = vpn_plugin::cli_output::ParseP2pAddress(line)) p2p_addresses_.push_back(std::move(*address));
     auto state = vpn_plugin::cli_output::ParseState(line);
     if (!state || *state == state_) return std::nullopt;
+    if (*state == CliState::kDisconnected) app_proxy_.reset();
     state_ = *state;
     return state;
 }

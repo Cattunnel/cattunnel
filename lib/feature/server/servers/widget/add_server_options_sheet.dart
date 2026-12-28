@@ -7,7 +7,7 @@ import 'package:trusttunnel/common/localization/localization.dart';
 import 'package:trusttunnel/widgets/custom_icon.dart';
 import 'package:trusttunnel/widgets/y2k/marsik_image.dart';
 
-enum AddServerOption { manual, qrCode, link, subscription, configFile }
+enum AddServerOption { manual, qrCode, link, subscription, configFile, chain, home }
 
 /// Bottom sheet offering every way to add a server: manual entry, QR scan,
 /// pasted link or a subscription; on Linux/Windows a config file (the bot's
@@ -110,6 +110,30 @@ class AddServerOptionsSheet extends StatelessWidget {
               ],
             ),
           ),
+          const SizedBox(height: 12),
+          IntrinsicHeight(
+            child: Row(
+              children: [
+                Expanded(
+                  child: _OptionBox(
+                    key: const ValueKey('add-option-chain'),
+                    icon: Icons.link_rounded,
+                    label: context.ln.addChainOption,
+                    onTap: () => Navigator.of(context).pop(AddServerOption.chain),
+                  ),
+                ),
+                const SizedBox(width: 12),
+                Expanded(
+                  child: _OptionBox(
+                    key: const ValueKey('add-option-home'),
+                    icon: Icons.home_outlined,
+                    label: context.ln.addHomeOption,
+                    onTap: () => Navigator.of(context).pop(AddServerOption.home),
+                  ),
+                ),
+              ],
+            ),
+          ),
         ],
       ),
     ),
@@ -122,6 +146,7 @@ class _OptionBox extends StatelessWidget {
   final VoidCallback onTap;
 
   const _OptionBox({
+    super.key,
     required this.icon,
     required this.label,
     required this.onTap,

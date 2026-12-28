@@ -61,6 +61,7 @@ class _SubscriptionEditDialogState extends State<SubscriptionEditDialog> {
   Widget _buildDialog(BuildContext context) => CustomAlertDialog(
     title: widget.initial == null ? context.ln.addSubscription : context.ln.editSubscription,
     scrollable: true,
+    isWide: true,
     content: Column(
       mainAxisSize: MainAxisSize.min,
       children: [

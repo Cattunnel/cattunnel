@@ -3,20 +3,26 @@ import 'dart:convert';
 import 'package:cryptography/cryptography.dart';
 
 /// Файл выдачи подписки (`.cattunnel`): одноразовый код, адреса сервера
-/// подписки и зеркал, название - и подпись Ed25519 сервера.
+/// подписки и зеркал, название и подпись Ed25519.
 ///
-/// Подпись проверяется открытым ключом, который лежит в приложении: файл,
-/// подписанный чужим ключом, приложение не принимает (защита от подделки,
-/// ведущей на чужой сервер). Сам файл не зашифрован: ключа шифрования в
-/// приложении быть не должно, репозиторий открытый.
+/// Если [publicKeyBase64] пуст, подпись проверяется ключом из поля `key`
+/// внутри самого файла. Это подтверждает только целостность тела файла
+/// относительно этого ключа, но не доказывает, кто создал файл. Перед любым
+/// сетевым запросом приложение обязательно показывает пользователю адрес
+/// сервера и ждёт подтверждения.
 ///
-/// Внутри файла нет секретов: код одноразовый и живёт десять минут.
+/// Внутри файла нет постоянных секретов: код одноразовый.
 abstract final class DeviceIssueFile {
   static const _maxSize = 64 * 1024;
+  static const _ed25519RawKeyLength = 32;
+  static const _ed25519SpkiPrefix = <int>[
+    0x30, 0x2a, 0x30, 0x05, 0x06, 0x03, 0x2b, 0x65, 0x70, 0x03, 0x21, 0x00,
+  ];
+  static const _ed25519SpkiKeyLength = 44;
 
-  /// Открытый ключ подписи сервера (base64, DER). Подпись проверяется им.
-  /// Пустая строка - ключ приходит из самого файла (сервер кладёт туда тот же
-  /// ключ, которым подписал).
+  /// Открытый ключ подписи сервера (base64). Не вшит в сборку до решения
+  /// владельца о схеме закрепления ключа: если пуст, используется ключ из
+  /// самого файла (проверка только целостности, не подлинности автора).
   static const publicKeyBase64 = '';
 
   /// Разобранный файл: код и адреса. `null`, если файл не наш или подпись не
@@ -73,11 +79,16 @@ abstract final class DeviceIssueFile {
     return (code: code, base: bases, name: '${body['name'] ?? ''}');
   }
 
-  /// Проверка подписи Ed25519.
+  /// Проверка подписи Ed25519. Принимает raw-ключ (32 байта) или DER SPKI
+  /// (44 байта с префиксом `302a300506032b6570032100`).
   static Future<bool> verify(List<int> payload, String signatureBase64, String keyBase64) async {
     try {
+      final rawKey = _decodePublicKey(keyBase64);
+      if (rawKey == null) {
+        return false;
+      }
       final key = SimplePublicKey(
-        base64.decode(keyBase64),
+        rawKey,
         type: KeyPairType.ed25519,
       );
       final signature = Signature(
@@ -89,6 +100,25 @@ abstract final class DeviceIssueFile {
     } on Object {
       return false;
     }
+  }
+
+  static List<int>? _decodePublicKey(String keyBase64) {
+    final decoded = _decodeBase64(keyBase64);
+    if (decoded == null) {
+      return null;
+    }
+    if (decoded.length == _ed25519RawKeyLength) {
+      return decoded;
+    }
+    if (decoded.length == _ed25519SpkiKeyLength) {
+      for (var i = 0; i < _ed25519SpkiPrefix.length; i++) {
+        if (decoded[i] != _ed25519SpkiPrefix[i]) {
+          return null;
+        }
+      }
+      return decoded.sublist(_ed25519SpkiPrefix.length);
+    }
+    return null;
   }
 
   static List<int>? _decodeBase64(String value) {

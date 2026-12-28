@@ -3,14 +3,39 @@ import 'package:vpn_plugin/domain/desync_string.dart';
 
 void main() {
   test('accepts what the engine accepts', () {
-    for (final text in ['', '  ', '-o1+s -d3+h', '-o3 -d7', '-d7', '-s-5', '-o1 -s2 -d7 -s9', ' -d1\t-s3 ']) {
+    for (final text in [
+      '',
+      '  ',
+      '-o1+s -d3+h',
+      '-o3 -d7',
+      '-d7',
+      '-s-5',
+      '-o1 -s2 -d7 -s9',
+      ' -d1\t-s3 ',
+      '-r1+s',
+      '-r1+s -s3+s',
+      '-r4+h',
+      '-o1+s -d3+s -t4',
+      '-t1 -d7',
+      '-t64 -d7',
+    ]) {
       expect(DesyncString.validate(text), isNull, reason: text);
     }
   });
 
   test('rejects what the engine rejects', () {
     final cases = {
-      '-r1+s': DesyncStringErrorReason.recordSplit,
+      '-r': DesyncStringErrorReason.position,
+      '-r1501': DesyncStringErrorReason.position,
+      '-r1+e': DesyncStringErrorReason.position,
+      '-t': DesyncStringErrorReason.ttl,
+      '-t0 -d7': DesyncStringErrorReason.ttl,
+      '-t65 -d7': DesyncStringErrorReason.ttl,
+      '-t-1 -d7': DesyncStringErrorReason.ttl,
+      '-t3+s -d7': DesyncStringErrorReason.ttl,
+      '-t3': DesyncStringErrorReason.ttl,
+      '-t3 -s5': DesyncStringErrorReason.ttl,
+      '-t2 -t3 -d7': DesyncStringErrorReason.ttl,
       '-o3': DesyncStringErrorReason.oobWithoutTtl,
       '-o3 -s7': DesyncStringErrorReason.oobWithoutTtl,
       '-d2 -o5': DesyncStringErrorReason.oobWithoutTtl,

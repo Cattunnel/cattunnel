@@ -63,6 +63,10 @@ final class IVpnManagerImpl: NSObject, IVpnManager, FlutterStreamHandler {
         vpnManager?.start(config: config)
     }
 
+    func startChain(firstConfig: String, config: String, firstHopAddresses: [String]) throws {
+        throw PigeonError(code: "unimplemented", message: "Chains are not supported on macOS", details: nil)
+    }
+
     func updateConfiguration(config: String?) throws {
         vpnManager?.updateConfiguration(config: config)
     }
@@ -81,6 +85,10 @@ final class IVpnManagerImpl: NSObject, IVpnManager, FlutterStreamHandler {
 
     func clearLogs() throws {
         _ = vpnManager?.clearLogs()
+    }
+
+    func getAppProxyInfo() throws -> AppProxyInfo? {
+        return nil
     }
 
     // MARK: - FlutterStreamHandler (EventChannel)

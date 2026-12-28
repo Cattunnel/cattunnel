@@ -14,6 +14,7 @@ import 'package:trusttunnel/data/datasources/app_split_settings_datasource.dart'
 import 'package:trusttunnel/data/datasources/app_state_logging_datasource.dart';
 import 'package:trusttunnel/data/datasources/auto_connect_on_launch_settings_datasource.dart';
 import 'package:trusttunnel/data/datasources/certificate_datasource.dart';
+import 'package:trusttunnel/data/datasources/chain_datasource.dart';
 import 'package:trusttunnel/data/datasources/connection_notifications_settings_datasource.dart';
 import 'package:trusttunnel/data/datasources/kill_switch_settings_datasource.dart';
 import 'package:trusttunnel/data/datasources/launch_at_login_datasource.dart';
@@ -21,6 +22,7 @@ import 'package:trusttunnel/data/datasources/local_sources/app_split_settings_da
 import 'package:trusttunnel/data/datasources/local_sources/app_state_logging_datasource_impl.dart';
 import 'package:trusttunnel/data/datasources/local_sources/auto_connect_on_launch_settings_datasource_impl.dart';
 import 'package:trusttunnel/data/datasources/local_sources/certificate_datasource_impl.dart';
+import 'package:trusttunnel/data/datasources/local_sources/chain_datasource_impl.dart';
 import 'package:trusttunnel/data/datasources/local_sources/connection_notifications_settings_datasource_impl.dart';
 import 'package:trusttunnel/data/datasources/local_sources/kill_switch_settings_datasource_impl.dart';
 import 'package:trusttunnel/data/datasources/local_sources/logging_settings_datasource_impl.dart';
@@ -29,7 +31,9 @@ import 'package:trusttunnel/data/datasources/local_sources/logs_local_source_imp
 import 'package:trusttunnel/data/datasources/local_sources/mtu_settings_datasource_impl.dart';
 import 'package:trusttunnel/data/datasources/local_sources/routing_datasource_impl.dart';
 import 'package:trusttunnel/data/datasources/local_sources/ru_services_settings_datasource_impl.dart';
+import 'package:trusttunnel/data/datasources/local_sources/server_address_datasource_impl.dart';
 import 'package:trusttunnel/data/datasources/local_sources/server_datasource_impl.dart';
+import 'package:trusttunnel/data/datasources/local_sources/server_p2p_datasource_impl.dart';
 import 'package:trusttunnel/data/datasources/local_sources/server_sort_preference_datasource_impl.dart';
 import 'package:trusttunnel/data/datasources/local_sources/server_test_timeout_datasource_impl.dart';
 import 'package:trusttunnel/data/datasources/local_sources/settings_datasource_impl.dart';
@@ -45,7 +49,9 @@ import 'package:trusttunnel/data/datasources/native_sources/vpn_datasource_impl.
 import 'package:trusttunnel/data/datasources/open_main_window_on_login_datasource.dart';
 import 'package:trusttunnel/data/datasources/routing_datasource.dart';
 import 'package:trusttunnel/data/datasources/ru_services_settings_datasource.dart';
+import 'package:trusttunnel/data/datasources/server_address_datasource.dart';
 import 'package:trusttunnel/data/datasources/server_datasource.dart';
+import 'package:trusttunnel/data/datasources/server_p2p_datasource.dart';
 import 'package:trusttunnel/data/datasources/server_sort_preference_datasource.dart';
 import 'package:trusttunnel/data/datasources/server_test_timeout_datasource.dart';
 import 'package:trusttunnel/data/datasources/settings_datasource.dart';
@@ -57,8 +63,13 @@ import 'package:trusttunnel/data/ru_lists/ru_lists_service.dart';
 import 'package:trusttunnel/feature/app/controller/app_window_controller.dart';
 import 'package:trusttunnel/feature/app/controller/desktop_app_window_controller.dart';
 import 'package:trusttunnel/feature/app/controller/macos_app_window_controller.dart';
+import 'package:trusttunnel/feature/security/domain/security_platform.dart';
+import 'package:trusttunnel/feature/security/domain/security_settings.dart';
+import 'package:trusttunnel/feature/settings/app_split/domain/auto_bypass_apps.dart';
+import 'package:trusttunnel/feature/settings/app_split/domain/installed_apps_platform.dart';
 import 'package:trusttunnel/feature/vpn/domain/anti_dpi_auto.dart';
 import 'package:trusttunnel/widgets/citypop/city_style.dart';
+import 'package:trusttunnel/widgets/scenes/plate_style.dart';
 import 'package:vpn_plugin/deep_link_manager.dart';
 import 'package:vpn_plugin/vpn_plugin.dart';
 
@@ -86,6 +97,9 @@ abstract class DependencyFactory {
 
   ThemeData get cityPopNightThemeData;
 
+  /// The picture styles («Аэро 2», «Приёмник», «Купе»), light and night.
+  ThemeData plateThemeData(PlateLook look, {required bool night});
+
   VpnPlugin get vpnPlugin;
 
   DeepLinkManager get deepLinkManager;
@@ -93,6 +107,12 @@ abstract class DependencyFactory {
   SettingsDataSource get settingsDataSource;
 
   ServerDataSource get serverDataSource;
+
+  ServerAddressDataSource get serverAddressDataSource;
+
+  ServerP2pDataSource get serverP2pDataSource;
+
+  ChainDataSource get chainDataSource;
 
   RoutingDataSource get routingDataSource;
 
@@ -171,6 +191,8 @@ class DependencyFactoryImpl implements DependencyFactory {
 
   ThemeData? _cityPopNightThemeData;
 
+  final Map<(PlateLook, bool), ThemeData> _plateThemes = {};
+
   VpnPlugin? _vpnPlugin;
 
   DeepLinkManager? _deepLinkManager;
@@ -178,6 +200,12 @@ class DependencyFactoryImpl implements DependencyFactory {
   SettingsDataSource? _settingsDataSource;
 
   ServerDataSource? _serverDataSource;
+
+  ServerAddressDataSource? _serverAddressDataSource;
+
+  ServerP2pDataSource? _serverP2pDataSource;
+
+  ChainDataSource? _chainDataSource;
 
   RoutingDataSource? _routingDataSource;
 
@@ -260,6 +288,20 @@ class DependencyFactoryImpl implements DependencyFactory {
   );
 
   @override
+  ThemeData plateThemeData(PlateLook look, {required bool night}) => _plateThemes[(look, night)] ??= PlateTheme.apply(
+    AppTheme(
+      switch (look) {
+        PlateLook.aero2 => night ? ThemePalette.aero2Dark : ThemePalette.aero2Light,
+        PlateLook.radio => night ? ThemePalette.radioDark : ThemePalette.radioLight,
+        PlateLook.train => night ? ThemePalette.trainDark : ThemePalette.trainLight,
+      },
+      font: look == PlateLook.aero2 ? FontFamilies.nunito : FontFamilies.golos,
+    ).data,
+    look: look,
+    night: night,
+  );
+
+  @override
   VpnPlugin get vpnPlugin => _vpnPlugin ??= VpnPluginImpl();
 
   @override
@@ -275,6 +317,16 @@ class DependencyFactoryImpl implements DependencyFactory {
   );
 
   @override
+  ServerAddressDataSource get serverAddressDataSource =>
+      _serverAddressDataSource ??= ServerAddressDataSourceImpl(database: database);
+
+  @override
+  ServerP2pDataSource get serverP2pDataSource => _serverP2pDataSource ??= ServerP2pDataSourceImpl(database: database);
+
+  @override
+  ChainDataSource get chainDataSource => _chainDataSource ??= ChainDataSourceImpl(database: database);
+
+  @override
   RoutingDataSource get routingDataSource => _routingDataSource ??= RoutingDataSourceImpl(
     database: database,
   );
@@ -287,7 +339,17 @@ class DependencyFactoryImpl implements DependencyFactory {
     ruServicesSettingsDataSource: ruServicesSettingsDataSource,
     appSplitSettingsDataSource: appSplitSettingsDataSource,
     ruListsService: ruListsService,
-    endpointCaResolver: EndpointCaResolver(preferences: sharedPreferences),
+    endpointCaResolver: EndpointCaResolver(
+      isTrustUserCasEnabled: () => SecuritySettings(sharedPreferences).trustUserCas,
+      loadSystemCaBundle: SecurityPlatform.systemCaBundle,
+    ),
+    preferences: sharedPreferences,
+    resolveAutoBypassApps: (lists) async {
+      final result = await autoBypassApps(lists);
+
+      return (ru: result.ru, other: result.other);
+    },
+    readAndroidSdkInt: InstalledAppsPlatform.sdkInt,
   );
 
   @override

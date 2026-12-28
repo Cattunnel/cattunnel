@@ -4,10 +4,10 @@ import 'package:path_provider/path_provider.dart';
 import 'package:trusttunnel/common/controller/concurrency/sequential_controller_handler.dart';
 import 'package:trusttunnel/common/controller/controller/state_controller.dart';
 import 'package:trusttunnel/common/error/exception_utils.dart';
+import 'package:trusttunnel/data/model/export_file_type.dart';
+import 'package:trusttunnel/data/model/export_logs_archive.dart';
 import 'package:trusttunnel/data/repository/export_logs_repository.dart';
 import 'package:trusttunnel/feature/settings/logs_manager/controller/logs_manager_state.dart';
-import 'package:trusttunnel/feature/settings/logs_manager/model/export_file_type.dart';
-import 'package:trusttunnel/feature/settings/logs_manager/model/export_logs_archive.dart';
 import 'package:trusttunnel/feature/updates/domain/update_service.dart';
 
 final class LogsManagerController extends BaseStateController<LogsManagerState> with SequentialControllerHandler {

@@ -1,5 +1,5 @@
 import 'package:flutter/foundation.dart';
-import 'package:trusttunnel/feature/settings/logs_manager/model/export_logs_archive.dart';
+import 'package:trusttunnel/data/model/export_logs_archive.dart';
 
 abstract class LogsManagerScopeController {
   abstract final bool loading;

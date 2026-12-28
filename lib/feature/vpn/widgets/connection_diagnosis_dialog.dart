@@ -10,16 +10,18 @@ import 'package:trusttunnel/common/localization/localization.dart';
 import 'package:trusttunnel/common/logging/enum/logging_level.dart';
 import 'package:trusttunnel/common/logging/enum/logging_security_type.dart';
 import 'package:trusttunnel/common/theme/own_style.dart';
+import 'package:trusttunnel/data/model/active_target.dart';
 import 'package:trusttunnel/data/model/server.dart';
 import 'package:trusttunnel/data/model/vpn_configuration_log_level.dart';
+import 'package:trusttunnel/data/model/vpn_protocol.dart';
 import 'package:trusttunnel/data/model/vpn_state.dart';
+import 'package:trusttunnel/data/repository/server_address_repository.dart';
 import 'package:trusttunnel/feature/routing/routing/widgets/scope/routing_scope.dart';
 import 'package:trusttunnel/feature/security/domain/security_platform.dart';
 import 'package:trusttunnel/feature/security/domain/security_settings.dart';
 import 'package:trusttunnel/feature/server/servers/widget/scope/servers_scope.dart';
 import 'package:trusttunnel/feature/settings/app_logging/widgets/scope/app_logging_scope.dart';
 import 'package:trusttunnel/feature/settings/excluded_routes/widgets/scope/excluded_routes_scope.dart';
-import 'package:trusttunnel/feature/settings/networks/widgets/networks_screen.dart';
 import 'package:trusttunnel/feature/support/problem_report.dart';
 import 'package:trusttunnel/feature/vpn/domain/anti_dpi_auto.dart';
 import 'package:trusttunnel/feature/vpn/domain/connection_diagnostics.dart';
@@ -35,6 +37,7 @@ import 'package:trusttunnel/widgets/y2k/marsik_image.dart';
 /// (switch to a server that works, disconnect, keep waiting).
 class ConnectionDiagnosisDialog extends StatefulWidget {
   final Server server;
+  final ActiveTarget? target;
   final List<Server> otherServers;
 
   /// Display a completed explicit network check without starting new probes.
@@ -59,11 +62,16 @@ class ConnectionDiagnosisDialog extends StatefulWidget {
   @visibleForTesting
   final bool debugAttemptRunning;
 
+  /// Optional callback invoked when the user taps the "Networks" action.
+  final VoidCallback? onOpenNetworks;
+
   const ConnectionDiagnosisDialog({
     super.key,
     required this.server,
     required this.otherServers,
+    this.target,
     this.completedDiagnosis,
+    this.onOpenNetworks,
     this.debugDiagnosis,
     this.debugSteps,
     this.debugNetworkName,
@@ -76,11 +84,18 @@ class ConnectionDiagnosisDialog extends StatefulWidget {
     BuildContext context, {
     required Server server,
     required List<Server> otherServers,
+    ActiveTarget? target,
+    VoidCallback? onOpenNetworks,
   }) => showDialog<void>(
     context: context,
     barrierColor: Colors.black45,
     barrierDismissible: false,
-    builder: (_) => ConnectionDiagnosisDialog(server: server, otherServers: otherServers),
+    builder: (_) => ConnectionDiagnosisDialog(
+      server: server,
+      target: target,
+      otherServers: otherServers,
+      onOpenNetworks: onOpenNetworks,
+    ),
   );
 
   @override
@@ -136,7 +151,7 @@ class _ConnectionDiagnosisDialogState extends State<ConnectionDiagnosisDialog> w
 
   /// The list of the networks: there the name is changed and a network can
   /// be forgotten.
-  void _openNetworks() => context.push(const NetworksScreen());
+  void _openNetworks() => widget.onOpenNetworks?.call();
 
   Future<void> _loadNetwork() async {
     final fingerprint = await NetworkFingerprints.current(kind: await AntiDpiAuto.networkKind());
@@ -167,15 +182,20 @@ class _ConnectionDiagnosisDialogState extends State<ConnectionDiagnosisDialog> w
   }
 
   Future<void> _run() async {
+    final addresses = ServerAddressRepository(addresses: context.dependencyFactory.serverAddressDataSource);
     final diagnostics = ConnectionDiagnostics(
       subscriptionRepository: context.repositoryFactory.subscriptionRepository,
       serverRepository: context.repositoryFactory.serverRepository,
       trustUserCas: SecuritySettings(context.dependencyFactory.sharedPreferences).trustUserCas,
       preferences: context.dependencyFactory.sharedPreferences,
+      lastAddress: addresses.lastAddress,
+      saveAddress: addresses.saveAddress,
     );
 
-    final result = await diagnostics.run(
-      widget.server,
+    final target = widget.target ??
+        (widget.server.serverData.isP2p ? HomeServerTarget(widget.server) : OrdinaryServerTarget(widget.server));
+    final result = await diagnostics.runTarget(
+      target,
       otherServers: widget.otherServers,
       onStep: (step, status) {
         DoctorTrace.add('Marsik ${step.name}: ${status.name}');
@@ -256,6 +276,27 @@ class _ConnectionDiagnosisDialogState extends State<ConnectionDiagnosisDialog> w
     await stopping;
   }
 
+  Future<void> _switchToStandardConnect() async {
+    final updatedData = widget.server.serverData.copyWith(vpnProtocol: VpnProtocol.http2);
+    final updatedServer = Server(id: widget.server.id, serverData: updatedData);
+    await context.repositoryFactory.serverRepository.setNewServer(id: widget.server.id, request: updatedData);
+    if (!mounted) return;
+    ServersScope.controllerOf(context, listen: false).fetchServers();
+    await _switchTo(updatedServer);
+  }
+
+  /// Whether Marsik found the cause and resolved/worked around it on his own.
+  bool get _resolvedByMarsik {
+    if (_connectedMeanwhile) return true;
+    return switch (_result?.verdict) {
+      DiagnosisVerdict.dnsSilent ||
+      DiagnosisVerdict.dnsLying ||
+      DiagnosisVerdict.sniBlocked ||
+      DiagnosisVerdict.keysUpdated => true,
+      _ => false,
+    };
+  }
+
   /// Another server, only where one can help (task 38, problem 12): no
   /// internet or a refused key follows to every server.
   Server? get _alternative {
@@ -275,7 +316,11 @@ class _ConnectionDiagnosisDialogState extends State<ConnectionDiagnosisDialog> w
       return AssetImages.catMagnifier;
     }
 
-    if (_alternative != null) {
+    if (_resolvedByMarsik) {
+      return AssetImages.catShield;
+    }
+
+    if (_alternative != null || result.nineLivesAlternative != null) {
       return AssetImages.catWave;
     }
 
@@ -285,35 +330,69 @@ class _ConnectionDiagnosisDialogState extends State<ConnectionDiagnosisDialog> w
       DiagnosisVerdict.networkCuts => AssetImages.catWires,
       DiagnosisVerdict.bypassNeeded => AssetImages.catWires,
       DiagnosisVerdict.serverTimeout ||
+      DiagnosisVerdict.portBlocked ||
+      DiagnosisVerdict.udpBlocked ||
+      DiagnosisVerdict.dnsNoSavedAddress ||
       DiagnosisVerdict.tlsBlocked ||
       DiagnosisVerdict.trafficBlocked => AssetImages.catWires,
       DiagnosisVerdict.serverRefused || DiagnosisVerdict.accessEnded => AssetImages.catAlert,
-      DiagnosisVerdict.keysUpdated => AssetImages.catShield,
+      DiagnosisVerdict.keysUpdated ||
+      DiagnosisVerdict.dnsSilent ||
+      DiagnosisVerdict.dnsLying ||
+      DiagnosisVerdict.sniBlocked => AssetImages.catShield,
       DiagnosisVerdict.keysRejected => AssetImages.catGear,
       DiagnosisVerdict.inconclusive => AssetImages.catFace,
       DiagnosisVerdict.addressFrozen => AssetImages.catSleeping,
-      DiagnosisVerdict.clockWrong => AssetImages.catAlert,
+      DiagnosisVerdict.clockWrong || DiagnosisVerdict.foreignServer => AssetImages.catAlert,
+      DiagnosisVerdict.p2pOffline || DiagnosisVerdict.p2pNoAnswer => AssetImages.catSleeping,
+      DiagnosisVerdict.p2pNoService || DiagnosisVerdict.p2pNoPath => AssetImages.catWires,
     };
   }
 
-  String _verdictText(DiagnosisVerdict verdict) => switch (verdict) {
+  String _checkedStepsSummary() {
+    final labels = [
+      for (final step in DiagnosisStep.values)
+        if (_statuses[step] == DiagnosisStepStatus.ok || _statuses[step] == DiagnosisStepStatus.failed)
+          _stepBaseLabel(step).toLowerCase(),
+    ];
+    return labels.isEmpty ? context.ln.diagStepInternet.toLowerCase() : labels.join(', ');
+  }
+
+  String _verdictText(ConnectionDiagnosis diagnosis) => switch (diagnosis.verdict) {
     DiagnosisVerdict.noInternet => context.ln.diagVerdictNoInternet,
     DiagnosisVerdict.captivePortal => context.ln.diagVerdictCaptivePortal,
+    DiagnosisVerdict.networkCuts when diagnosis.engine?.isCut == true =>
+      context.ln.diagVerdictCutAfterBytesNineLives(diagnosis.engine!.repeat),
     DiagnosisVerdict.networkCuts => context.ln.diagVerdictNetworkCuts,
     DiagnosisVerdict.bypassNeeded => context.ln.diagVerdictBypassNeeded,
+    DiagnosisVerdict.serverTimeout when diagnosis.alternative != null =>
+      context.ln.diagVerdictAddressOtherOk(widget.server.serverData.name),
     DiagnosisVerdict.serverTimeout => context.ln.diagVerdictServerTimeout,
     DiagnosisVerdict.serverRefused => context.ln.diagVerdictServerRefused,
+    DiagnosisVerdict.portBlocked when diagnosis.closedPort != null && diagnosis.openPort != null =>
+      context.ln.diagVerdictPortBlocked(diagnosis.closedPort!, diagnosis.openPort!),
+    DiagnosisVerdict.portBlocked => context.ln.diagVerdictServerTimeout,
     // The white lists are a mobile thing; at home the name of the server is cut.
     DiagnosisVerdict.tlsBlocked when _fingerprint != null && _fingerprint!.kind != 'mobile' =>
       context.ln.diagVerdictTlsBlockedWired,
     DiagnosisVerdict.tlsBlocked => context.ln.diagVerdictTlsBlocked,
+    DiagnosisVerdict.sniBlocked => context.ln.diagVerdictSniBlocked,
+    DiagnosisVerdict.udpBlocked => context.ln.diagVerdictUdpBlocked,
+    DiagnosisVerdict.dnsSilent => context.ln.diagVerdictDnsSilent,
+    DiagnosisVerdict.dnsLying => context.ln.diagVerdictDnsLying,
+    DiagnosisVerdict.dnsNoSavedAddress => context.ln.diagVerdictDnsNoSavedAddress,
     DiagnosisVerdict.trafficBlocked => context.ln.diagVerdictTrafficBlocked,
     DiagnosisVerdict.accessEnded => context.ln.diagVerdictAccessEnded,
     DiagnosisVerdict.keysUpdated => context.ln.diagVerdictKeysUpdated,
     DiagnosisVerdict.keysRejected => context.ln.diagVerdictKeysRejected,
-    DiagnosisVerdict.inconclusive => context.ln.diagVerdictInconclusive,
+    DiagnosisVerdict.inconclusive => context.ln.diagVerdictInconclusiveSteps(_checkedStepsSummary()),
     DiagnosisVerdict.addressFrozen => context.ln.diagVerdictAddressFrozen,
     DiagnosisVerdict.clockWrong => context.ln.diagVerdictClockWrong,
+    DiagnosisVerdict.foreignServer => context.ln.diagVerdictForeignServer,
+    DiagnosisVerdict.p2pOffline => context.ln.diagVerdictP2pOffline,
+    DiagnosisVerdict.p2pNoService => context.ln.diagVerdictP2pNoService,
+    DiagnosisVerdict.p2pNoPath => context.ln.diagVerdictP2pNoPath,
+    DiagnosisVerdict.p2pNoAnswer => context.ln.diagVerdictP2pNoAnswer,
   };
 
   /// What the engine saw, in the person's words.
@@ -321,7 +400,12 @@ class _ConnectionDiagnosisDialogState extends State<ConnectionDiagnosisDialog> w
     final engine = result?.engine;
     if (engine == null) return null;
     if (engine.isHandshakeFreeze) return context.ln.diagEngineHandshakeFreeze;
-    if (engine.isCut) return context.ln.diagEngineCutAfterBytes(engine.repeat);
+    if (engine.isCut) {
+      // Already spelled out inside diagVerdictCutAfterBytesNineLives when verdict is networkCuts.
+      if (result?.verdict == DiagnosisVerdict.networkCuts) return null;
+
+      return context.ln.diagEngineCutAfterBytes(engine.repeat);
+    }
     if (engine.isStall) return context.ln.diagEngineStall;
 
     return null;
@@ -336,12 +420,24 @@ class _ConnectionDiagnosisDialogState extends State<ConnectionDiagnosisDialog> w
     return round.triedPlain ? context.ln.diagAutoFailedPlain(count) : context.ln.diagAutoFailedModes(count);
   }
 
-  String _stepLabel(DiagnosisStep step) => switch (step) {
+  String _stepBaseLabel(DiagnosisStep step) => switch (step) {
     DiagnosisStep.internet => context.ln.diagStepInternet,
+    DiagnosisStep.dns => context.ln.diagStepDns,
     DiagnosisStep.server => context.ln.diagStepServer,
     DiagnosisStep.tls => context.ln.diagStepTls,
     DiagnosisStep.access => context.ln.diagStepAccess,
   };
+
+  String _stepLabel(DiagnosisStep step) {
+    final base = _stepBaseLabel(step);
+    if (step == DiagnosisStep.dns) {
+      final note = _result?.dnsNote;
+      if (note == DnsNote.silent) return '$base: ${context.ln.diagStepDnsSilent}';
+      if (note == DnsNote.lying) return '$base: ${context.ln.diagStepDnsLying}';
+    }
+
+    return base;
+  }
 
   /// The step being checked now, counted from 1; null between steps. Seen
   /// on the S22: after the server step failed, Marsik was asking other
@@ -356,6 +452,8 @@ class _ConnectionDiagnosisDialogState extends State<ConnectionDiagnosisDialog> w
     switch (action) {
       case DoctorAction.retry:
         await _switchTo(widget.server);
+      case DoctorAction.switchToStandardConnect:
+        await _switchToStandardConnect();
       case DoctorAction.wifiSettings:
         await _openSystemSettings(date: false);
       case DoctorAction.dateSettings:
@@ -369,6 +467,7 @@ class _ConnectionDiagnosisDialogState extends State<ConnectionDiagnosisDialog> w
 
   String _actionLabel(DoctorAction action) => switch (action) {
     DoctorAction.retry => context.ln.diagRetry,
+    DoctorAction.switchToStandardConnect => context.ln.diagSwitchToStandard,
     DoctorAction.wifiSettings => context.ln.diagOpenWifi,
     DoctorAction.dateSettings => context.ln.diagOpenDate,
     DoctorAction.messageAdmin => context.ln.diagMessageAdmin,
@@ -428,7 +527,9 @@ class _ConnectionDiagnosisDialogState extends State<ConnectionDiagnosisDialog> w
                   ),
                   const SizedBox(height: 12),
                   Text(
-                    done ? context.ln.diagTitleDone : context.ln.diagTitleChecking,
+                    done
+                        ? (_resolvedByMarsik ? context.ln.diagTitleResolved : context.ln.diagTitleDone)
+                        : context.ln.diagTitleChecking,
                     textAlign: TextAlign.center,
                     style: context.textTheme.titleMedium,
                   ),
@@ -464,8 +565,8 @@ class _ConnectionDiagnosisDialogState extends State<ConnectionDiagnosisDialog> w
                             child: _SpeechBubble(
                               text: _connectedMeanwhile
                                   ? context.ln.diagConnectedMeanwhile
-                                  : _verdictText(result!.verdict),
-                              extra: !_connectedMeanwhile && _alternative != null
+                                  : _verdictText(result!),
+                              extra: !_connectedMeanwhile && _alternative != null && result?.verdict != DiagnosisVerdict.portBlocked
                                   ? context.ln.diagAlternative(_alternative!.serverData.name)
                                   : null,
                               engine: _connectedMeanwhile ? null : _engineText(result),
@@ -498,10 +599,11 @@ class _ConnectionDiagnosisDialogState extends State<ConnectionDiagnosisDialog> w
   }
 
   Widget _buildActions(BuildContext context, ConnectionDiagnosis? result) {
-    if (_connectedMeanwhile || result?.verdict == DiagnosisVerdict.keysUpdated) {
+    if (_resolvedByMarsik) {
       return TextButton(onPressed: _close, child: Text(context.ln.gotIt));
     }
 
+    final nineLives = result?.nineLivesAlternative;
     final alternative = _alternative;
     final action = result == null
         ? DoctorAction.none
@@ -509,9 +611,13 @@ class _ConnectionDiagnosisDialogState extends State<ConnectionDiagnosisDialog> w
             result.verdict,
             systemSettings: _debug || Platform.isAndroid || Platform.isWindows || Platform.isLinux,
           );
-    // One filled button: the way out that most likely works. Switching to
-    // a server that answers beats trying this one again.
-    final primary = alternative != null
+    // One filled button: the way out that most likely works.
+    final primary = nineLives != null
+        ? FilledButton(
+            onPressed: () => _switchTo(nineLives),
+            child: Text(context.ln.diagTryNineLives(nineLives.serverData.name)),
+          )
+        : alternative != null
         ? FilledButton(
             onPressed: () => _switchTo(alternative),
             child: Text(context.ln.diagSwitchTo(alternative.serverData.name)),
@@ -519,7 +625,12 @@ class _ConnectionDiagnosisDialogState extends State<ConnectionDiagnosisDialog> w
         : action != DoctorAction.none
         ? FilledButton(onPressed: () => _act(action), child: Text(_actionLabel(action)))
         : null;
-    final secondary = alternative != null && action != DoctorAction.none
+    final secondary = (nineLives != null && alternative != null && alternative.id != nineLives.id)
+        ? OutlinedButton(
+            onPressed: () => _switchTo(alternative),
+            child: Text(context.ln.diagSwitchTo(alternative.serverData.name)),
+          )
+        : (nineLives == null && alternative != null && action != DoctorAction.none)
         ? OutlinedButton(onPressed: () => _act(action), child: Text(_actionLabel(action)))
         : null;
 

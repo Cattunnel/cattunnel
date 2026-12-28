@@ -1,16 +1,16 @@
 import 'package:drift/drift.dart';
 import 'package:trusttunnel/common/utils/certificate_encoders.dart';
-import 'package:trusttunnel/common/utils/upstream_protocol_encoder.dart';
 import 'package:trusttunnel/data/database/app_database.dart' as db;
 import 'package:trusttunnel/data/datasources/local_sources/favorite_key.dart';
 import 'package:trusttunnel/data/datasources/local_sources/server_config_import.dart';
+import 'package:trusttunnel/data/datasources/local_sources/server_p2p_datasource_impl.dart';
 import 'package:trusttunnel/data/datasources/server_datasource.dart';
 import 'package:trusttunnel/data/model/certificate.dart';
 import 'package:trusttunnel/data/model/server.dart';
 import 'package:trusttunnel/data/model/server_data.dart';
+import 'package:trusttunnel/data/model/server_p2p_data.dart';
 import 'package:trusttunnel/data/model/vpn_protocol.dart';
 import 'package:vpn_plugin/deep_link_manager.dart';
-import 'package:vpn_plugin/models/endpoint.dart';
 
 /// {@template server_data_source_impl}
 /// Drift-backed implementation of [ServerDataSource].
@@ -66,6 +66,12 @@ class ServerDataSourceImpl implements ServerDataSource {
         xhttpEnabled: Value(request.xhttpEnabled),
         xhttpPath: Value(request.xhttpPath),
         xhttpServerKey: Value(request.xhttpServerKey),
+        xhttpPadFrames: Value(request.xhttpPadFrames),
+        xhttpPadMinBytes: Value(request.xhttpPadMinBytes),
+        xhttpPadMaxBytes: Value(request.xhttpPadMaxBytes),
+        xhttpPadBudget: Value(request.xhttpPadBudget),
+        transportTuning: Value(request.effectiveTransportTuning),
+        transportLimits: Value(request.transportLimits),
         sniPool: Value(request.sniPool),
         rotationAddresses: Value(request.rotationAddresses),
         rotationEnabled: Value(request.rotationEnabled),
@@ -101,6 +107,12 @@ class ServerDataSourceImpl implements ServerDataSource {
       );
     }
 
+    ServerP2pData? savedP2p;
+    if (request.p2p case final p2p?) {
+      savedP2p = p2p.remember ? p2p : p2p.copyWith(lastAddress: '', clearLastSeen: true);
+      await _upsertP2p(id, savedP2p);
+    }
+
     return Server(
       id: id.toString(),
       serverData: ServerData(
@@ -131,6 +143,12 @@ class ServerDataSourceImpl implements ServerDataSource {
         xhttpEnabled: request.xhttpEnabled,
         xhttpPath: request.xhttpPath,
         xhttpServerKey: request.xhttpServerKey,
+        xhttpPadFrames: request.xhttpPadFrames,
+        xhttpPadMinBytes: request.xhttpPadMinBytes,
+        xhttpPadMaxBytes: request.xhttpPadMaxBytes,
+        xhttpPadBudget: request.xhttpPadBudget,
+        transportTuning: request.effectiveTransportTuning,
+        transportLimits: request.transportLimits,
         sniPool: request.sniPool,
         rotationAddresses: request.rotationAddresses,
         rotationEnabled: request.rotationEnabled,
@@ -146,6 +164,7 @@ class ServerDataSourceImpl implements ServerDataSource {
         certificate: request.certificate,
         tlsPrefix: request.tlsPrefix,
         customSni: request.customSni,
+        p2p: savedP2p,
       ),
     );
   }
@@ -162,6 +181,9 @@ class ServerDataSourceImpl implements ServerDataSource {
     final certs = await database.select(database.certificateTable).get();
 
     final certsMap = {for (final c in certs) c.serverId: c};
+
+    final p2pRows = await database.select(database.serverP2p).get();
+    final p2pMap = {for (final p in p2pRows) p.serverId: ServerP2pDataSourceImpl.fromRow(p)};
 
     final subscriptionNames = await _loadSubscriptionNames();
     final favorites = await _loadFavoriteKeys();
@@ -218,6 +240,12 @@ class ServerDataSourceImpl implements ServerDataSource {
             xhttpEnabled: e.xhttpEnabled,
             xhttpPath: e.xhttpPath,
             xhttpServerKey: e.xhttpServerKey,
+            xhttpPadFrames: e.xhttpPadFrames,
+            xhttpPadMinBytes: e.xhttpPadMinBytes,
+            xhttpPadMaxBytes: e.xhttpPadMaxBytes,
+            xhttpPadBudget: e.xhttpPadBudget,
+            transportTuning: e.transportTuning,
+            transportLimits: e.transportLimits,
             sniPool: e.sniPool,
             rotationAddresses: e.rotationAddresses,
             rotationEnabled: e.rotationEnabled,
@@ -233,8 +261,10 @@ class ServerDataSourceImpl implements ServerDataSource {
             selected: e.selected,
             customSni: e.customSni,
             subscriptionOverride: e.subscriptionOverride,
+            missingFromSubscription: e.missingFromSubscription,
             subscriptionId: e.subscriptionId?.toString(),
             subscriptionName: e.subscriptionId == null ? null : subscriptionNames[e.subscriptionId],
+            p2p: p2pMap[e.id],
           ),
         );
       },
@@ -270,27 +300,52 @@ class ServerDataSourceImpl implements ServerDataSource {
 
   /// {@macro server_data_source_set_selected_server_id}
   @override
-  Future<void> setSelectedServerId({required String? id}) async {
-    final updatePrevious = database.servers.update()..where((e) => e.selected.equals(true));
+  Future<void> setSelectedServerId({required String? id}) => database.transaction(() async {
+    final updatePreviousChains = database.chains.update()..where((c) => c.selected.equals(true));
+    await updatePreviousChains.write(const db.ChainsCompanion(selected: Value(false)));
 
+    final updatePrevious = database.servers.update()..where((e) => e.selected.equals(true));
     await updatePrevious.write(const db.ServersCompanion(selected: Value(false)));
 
     if (id != null) {
       final updateCurrent = database.servers.update()..where((e) => e.id.equals(int.parse(id)));
       await updateCurrent.write(const db.ServersCompanion(selected: Value(true)));
     }
-  }
+
+    // A server the subscription dropped while it was selected stays only while
+    // it is selected (see syncServersForSubscription): drop it now.
+    final stale = await (database.select(database.servers)
+          ..where((s) => s.missingFromSubscription.equals(true) & s.selected.equals(false)))
+        .get();
+    for (final row in stale) {
+      await (database.chainHops.update()..where((h) => h.serverId.equals(row.id))).write(
+        const db.ChainHopsCompanion(serverId: Value(null)),
+      );
+      await database.serverP2p.deleteWhere((p) => p.serverId.equals(row.id));
+      await database.dnsServers.deleteWhere((d) => d.serverId.equals(row.id));
+      await database.certificateTable.deleteWhere((c) => c.serverId.equals(row.id));
+      await database.serverAddress.deleteWhere((a) => a.serverId.equals(row.id));
+      await database.servers.deleteWhere((s) => s.id.equals(row.id));
+    }
+  });
 
   /// {@macro server_data_source_remove_server}
   @override
-  Future<void> removeServer({required String serverId}) async {
+  Future<void> removeServer({required String serverId}) => database.transaction(() async {
     final parsedId = int.parse(serverId);
+    await (database.chainHops.update()..where((h) => h.serverId.equals(parsedId))).write(
+      const db.ChainHopsCompanion(serverId: Value(null)),
+    );
+    await database.serverP2p.deleteWhere((p) => p.serverId.equals(parsedId));
+    await database.dnsServers.deleteWhere((d) => d.serverId.equals(parsedId));
+    await database.certificateTable.deleteWhere((c) => c.serverId.equals(parsedId));
+    await database.serverAddress.deleteWhere((a) => a.serverId.equals(parsedId));
     await database.servers.deleteWhere((e) => e.id.equals(parsedId));
     // A manual server never comes back; a subscription one may, with its mark.
     await database.favoriteServers.deleteWhere(
       (f) => f.favKey.equals(favoriteKey(rowId: parsedId, name: '', subscriptionId: null)),
     );
-  }
+  });
 
   /// {@macro server_data_source_set_new_server}
   ///
@@ -358,6 +413,12 @@ class ServerDataSourceImpl implements ServerDataSource {
           xhttpEnabled: Value(request.xhttpEnabled),
           xhttpPath: Value(request.xhttpPath),
           xhttpServerKey: Value(request.xhttpServerKey),
+          xhttpPadFrames: Value(request.xhttpPadFrames),
+          xhttpPadMinBytes: Value(request.xhttpPadMinBytes),
+          xhttpPadMaxBytes: Value(request.xhttpPadMaxBytes),
+          xhttpPadBudget: Value(request.xhttpPadBudget),
+        transportTuning: Value(request.effectiveTransportTuning),
+        transportLimits: Value(request.transportLimits),
           sniPool: Value(request.sniPool),
           rotationAddresses: Value(request.rotationAddresses),
           rotationEnabled: Value(request.rotationEnabled),
@@ -384,6 +445,15 @@ class ServerDataSourceImpl implements ServerDataSource {
       } else {
         await database.certificateTable.deleteWhere((c) => c.serverId.equals(parsedId));
       }
+
+      if (request.p2p case final p2p?) {
+        await _upsertP2p(
+          parsedId,
+          p2p.remember ? p2p : p2p.copyWith(lastAddress: '', clearLastSeen: true),
+        );
+      } else {
+        await database.serverP2p.deleteWhere((p) => p.serverId.equals(parsedId));
+      }
     });
   }
 
@@ -406,6 +476,10 @@ class ServerDataSourceImpl implements ServerDataSource {
 
     final cert = await (database.select(
       database.certificateTable,
+    )..where((e) => e.serverId.equals(parsedId))).getSingleOrNull();
+
+    final p2pRow = await (database.select(
+      database.serverP2p,
     )..where((e) => e.serverId.equals(parsedId))).getSingleOrNull();
 
     String? subscriptionName;
@@ -453,6 +527,12 @@ class ServerDataSourceImpl implements ServerDataSource {
         xhttpEnabled: server.xhttpEnabled,
         xhttpPath: server.xhttpPath,
         xhttpServerKey: server.xhttpServerKey,
+        xhttpPadFrames: server.xhttpPadFrames,
+        xhttpPadMinBytes: server.xhttpPadMinBytes,
+        xhttpPadMaxBytes: server.xhttpPadMaxBytes,
+        xhttpPadBudget: server.xhttpPadBudget,
+        transportTuning: server.transportTuning,
+        transportLimits: server.transportLimits,
         sniPool: server.sniPool,
         rotationAddresses: server.rotationAddresses,
         rotationEnabled: server.rotationEnabled,
@@ -471,9 +551,25 @@ class ServerDataSourceImpl implements ServerDataSource {
         subscriptionName: subscriptionName,
         subscriptionId: server.subscriptionId?.toString(),
         subscriptionOverride: server.subscriptionOverride,
+        missingFromSubscription: server.missingFromSubscription,
+        p2p: p2pRow == null ? null : ServerP2pDataSourceImpl.fromRow(p2pRow),
       ),
     );
   }
+
+  Future<void> _upsertP2p(int serverId, ServerP2pData p2p) => database.serverP2p.insertOnConflictUpdate(
+    db.ServerP2pCompanion.insert(
+      serverId: Value(serverId),
+      key: p2p.key,
+      services: Value(p2p.services),
+      mask: Value(p2p.mask),
+      known: Value(p2p.known),
+      lastAddress: Value(p2p.remember ? p2p.lastAddress : ''),
+      lastSeen: Value(p2p.remember ? p2p.lastSeen?.toIso8601String() : null),
+      remember: Value(p2p.remember),
+      knockFirst: Value(p2p.knockFirst),
+    ),
+  );
 
   @override
   Future<ServerData> getServerByBase64({
@@ -492,45 +588,8 @@ class ServerDataSourceImpl implements ServerDataSource {
   }) => serverDataFromConfigFile(config, routingProfileId: routingProfileId);
 
   @override
-  String getDeepLinkForServer({required ServerData server}) => deepLinkManager.buildLink(
-    endpoint: Endpoint(
-      name: server.name,
-      hostName: server.domain,
-      hasIpv6: server.ipv6,
-      antiDpi: server.antiDpi,
-      antiDpiMode: server.antiDpiMode,
-      tlsProfile: server.tlsProfile,
-      clientRandomAuthKey: server.tlsAuthKey,
-      // A string left over from an earlier custom pick stays local.
-      antiDpiDesync: server.engineAntiDpiDesync,
-      h2PaddingFrames: server.h2PaddingFrames,
-      blockQuic: server.blockQuic,
-      ruExit: server.ruExit,
-      certificate: server.certificate?.data ?? '',
-      // Ignore legacy fixed prefixes stored before 1.5.9.
-      // ignore: avoid_redundant_argument_values
-      clientRandom: '',
-      customSni: server.customSni ?? '',
-      sniPool: server.sniPool,
-      rotationAddresses: server.rotationAddresses,
-      rotationEnabled: server.rotationEnabled,
-      rotationMinSecs: server.rotationMinSecs,
-      rotationMaxSecs: server.rotationMaxSecs,
-      cattailEnabled: server.cattailEnabled,
-      cattailPorts: server.cattailPorts,
-      cattailKey: server.cattailKey,
-      cattailPattern: server.cattailPattern,
-      username: server.username,
-      password: server.password,
-      addresses: [
-        server.ipAddress,
-      ],
-      dnsUpStreams: server.dnsServers,
-      upStreamProtocol: UpStreamProtocolEncoder().convert(
-        server.vpnProtocol,
-      ),
-    ),
-  );
+  String getDeepLinkForServer({required ServerData server}) =>
+      deepLinkManager.buildLink(endpoint: endpointFromServerData(server));
 
   /// Loads DNS server rows for the given server ids.
   ///

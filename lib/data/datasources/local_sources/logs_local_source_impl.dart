@@ -9,8 +9,8 @@ import 'package:trusttunnel/common/logging/sanitizer/engine_line_scrubber.dart';
 import 'package:trusttunnel/data/datasources/app_state_logging_datasource.dart';
 import 'package:trusttunnel/data/datasources/logs_local_source.dart';
 import 'package:trusttunnel/data/domain/subscription_poll_log.dart';
-import 'package:trusttunnel/feature/settings/logs_manager/model/export_file_type.dart';
-import 'package:trusttunnel/feature/settings/logs_manager/model/export_logs_archive.dart';
+import 'package:trusttunnel/data/model/export_file_type.dart';
+import 'package:trusttunnel/data/model/export_logs_archive.dart';
 import 'package:vpn_plugin/models/logs/log_platform_files.dart';
 import 'package:vpn_plugin/vpn_plugin.dart';
 

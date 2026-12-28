@@ -49,9 +49,13 @@ inline std::optional<CliState> ParseState(std::string_view line) {
 }
 
 // "VPNCORE pinger_handler: [0] Failed to ping location [failure=hello_no_answer]" - our engine build
-// (tools/engine_native, see PingFailure in net/utils.h) tags why the server could not be reached.
+// (tools/engine_native, see PingFailure in net/utils.h) tags why the server could not be reached. The names are in
+// trusttunnel/README.md of the engine, "Failure names".
 inline constexpr std::string_view kFailureMarker = "[failure=";
-inline constexpr std::array<std::string_view, 3> kFailures = {"connect", "hello_reset", "hello_no_answer"};
+inline constexpr std::array<std::string_view, 14> kFailures = {"connect", "hello_reset", "hello_no_answer",
+        "proxy_config", "proxy_unreachable", "proxy_auth", "proxy_error", "proxy_server_unreachable",
+        "proxy_server_refused", "proxy_server_timeout", "p2p_offline", "p2p_no_service", "p2p_no_path",
+        "p2p_no_answer"};
 
 inline std::optional<std::string> ParseFailure(std::string_view line) {
     size_t marker = line.find(kFailureMarker);
@@ -132,6 +136,91 @@ inline std::optional<NetDiag> ParseNetDiag(std::string_view line) {
 
     if (diag.symptom.empty()) return std::nullopt;
     return diag;
+}
+
+/**
+ * "24.12.2026 21:06:15.073812 INFO  [10099] TRUSTTUNNEL_CLIENT report_endpoint_address: ENDPOINT_ADDRESS 192.0.2.1:443" -
+ * our engine build of 1.6: where the server given by name was reached with the right certificate.
+ */
+inline constexpr std::string_view kEndpointAddressMarker = "ENDPOINT_ADDRESS ";
+
+/** "P2P_ADDRESS 192.0.2.7:41000", printed past the log of the engine: where the home was found. */
+inline constexpr std::string_view kP2pAddressMarker = "P2P_ADDRESS ";
+
+/** The address after [marker], "IP:port". */
+inline std::optional<std::string> ParseAddressAfter(std::string_view marker_text, std::string_view line) {
+    const size_t marker = line.find(marker_text);
+    if (marker == std::string_view::npos) return std::nullopt;
+    std::string_view address = line.substr(marker + marker_text.size());
+    address = address.substr(0, address.find_first_of(" \t\r"));
+    if (address.empty() || address.find_first_not_of("0123456789abcdefABCDEF.:[]") != std::string_view::npos) {
+        return std::nullopt;
+    }
+    return std::string(address);
+}
+
+inline std::optional<std::string> ParseEndpointAddress(std::string_view line) {
+    return ParseAddressAfter(kEndpointAddressMarker, line);
+}
+
+inline std::optional<std::string> ParseP2pAddress(std::string_view line) {
+    return ParseAddressAfter(kP2pAddressMarker, line);
+}
+
+/** Lines with somebody's address: they go to Dart as events and must not get into the log the app exports. */
+inline bool IsAddressLine(std::string_view line) {
+    return line.find(kEndpointAddressMarker) != std::string_view::npos
+            || line.find(kP2pAddressMarker) != std::string_view::npos;
+}
+
+/**
+ * "APP_PROXY host=127.0.0.1 port=43210 user=cattunnel-app pass=<hex>" or "APP_PROXY off".
+ * Emitted by trusttunnel_client CLI for the internal loopback SOCKS5 app proxy.
+ * Callers MUST suppress lines where IsAppProxyLine(line) is true from any log output.
+ */
+inline constexpr std::string_view kAppProxyPrefix = "APP_PROXY ";
+
+struct AppProxy {
+    std::string host;
+    int port = 0;
+    std::string username;
+    std::string password;
+};
+
+inline bool IsAppProxyLine(std::string_view line) {
+    return line.size() >= kAppProxyPrefix.size() && line.substr(0, kAppProxyPrefix.size()) == kAppProxyPrefix;
+}
+
+inline std::optional<AppProxy> ParseAppProxy(std::string_view line) {
+    if (!IsAppProxyLine(line)) return std::nullopt;
+    const std::string_view rest = line.substr(kAppProxyPrefix.size());
+    if (rest == "off") return std::nullopt;
+
+    AppProxy proxy;
+    for (size_t i = 0; i < rest.size();) {
+        const size_t space = rest.find(' ', i);
+        const std::string_view token = rest.substr(i, space == std::string_view::npos ? rest.size() : space - i);
+        i = (space == std::string_view::npos) ? rest.size() : space + 1;
+        const size_t eq = token.find('=');
+        if (eq == std::string_view::npos) continue;
+        const std::string_view key = token.substr(0, eq);
+        const std::string_view value = token.substr(eq + 1);
+        if (key == "host") {
+            proxy.host = value;
+        } else if (key == "port") {
+            auto parsed = ParseUint(value);
+            if (!parsed || *parsed < 1 || *parsed > 65535) return std::nullopt;
+            proxy.port = static_cast<int>(*parsed);
+        } else if (key == "user") {
+            proxy.username = value;
+        } else if (key == "pass") {
+            proxy.password = value;
+        }
+    }
+    if (proxy.host.empty() || proxy.port <= 0 || proxy.username.empty() || proxy.password.empty()) {
+        return std::nullopt;
+    }
+    return proxy;
 }
 
 /** Invalid UTF-8 (a system message in the ANSI code page) becomes '?', so the

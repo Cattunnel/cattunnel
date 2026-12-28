@@ -32,6 +32,12 @@ class RememberedNetwork {
 
   final Set<String> failedServerIds;
 
+  /// The last diagnosed reason remembered here, per server id (until midnight).
+  final Map<String, String> reasonByServer;
+
+  /// The SNI name that worked here, per server id (until midnight).
+  final Map<String, String> sniByServer;
+
   const RememberedNetwork({
     required this.key,
     required this.kind,
@@ -41,13 +47,20 @@ class RememberedNetwork {
     this.modeByServer = const {},
     this.seenByServer = const {},
     this.failedServerIds = const {},
+    this.reasonByServer = const {},
+    this.sniByServer = const {},
   });
 
   /// Whether the app knows that the plain connection does not work here.
   bool get needsDpi => directFailsUntil != null;
 
   /// Whether the app knows anything about this network.
-  bool get isKnown => needsDpi || modes.isNotEmpty || failedServerIds.isNotEmpty;
+  bool get isKnown =>
+      needsDpi ||
+      modes.isNotEmpty ||
+      failedServerIds.isNotEmpty ||
+      reasonByServer.isNotEmpty ||
+      sniByServer.isNotEmpty;
 }
 
 /// The networks the app knows something about.
@@ -56,6 +69,75 @@ class RememberedNetwork {
 /// of its fingerprint (the gateway, the DNS servers, the search domains), so
 /// the home Wi-Fi and the university are two networks and not one "wifi".
 abstract final class NetworksMemory {
+  /// The diagnosed reason that applied in this network, per server (until midnight).
+  static const reasonKeyPrefix = 'net_reason';
+  static const reasonSeenKeyPrefix = 'net_reason_seen';
+
+  /// The working SNI name remembered in this network, per server (until midnight).
+  static const sniKeyPrefix = 'net_sni';
+  static const sniSeenKeyPrefix = 'net_sni_seen';
+
+  static String reasonKey(String serverId, String network) => '$reasonKeyPrefix.$serverId.$network';
+  static String reasonSeenKey(String serverId, String network) => '$reasonSeenKeyPrefix.$serverId.$network';
+  static String sniKey(String serverId, String network) => '$sniKeyPrefix.$serverId.$network';
+  static String sniSeenKey(String serverId, String network) => '$sniSeenKeyPrefix.$serverId.$network';
+
+  /// Remembers the diagnosed [reason] for [serverId] in [network] until midnight.
+  static Future<void> rememberReason(
+    SharedPreferences preferences, {
+    required String serverId,
+    required String network,
+    required String reason,
+    DateTime? now,
+  }) async {
+    await preferences.setString(reasonKey(serverId, network), reason);
+    await preferences.setInt(reasonSeenKey(serverId, network), (now ?? DateTime.now()).millisecondsSinceEpoch);
+  }
+
+  /// Returns today's remembered reason for [serverId] in [network], or `null`.
+  static String? rememberedReason(
+    SharedPreferences preferences, {
+    required String serverId,
+    required String network,
+    DateTime? now,
+  }) {
+    final seenAt = preferences.getInt(reasonSeenKey(serverId, network));
+    if (seenAt == null ||
+        !DailyBypassPreferences.sameDay(DateTime.fromMillisecondsSinceEpoch(seenAt), now ?? DateTime.now())) {
+      return null;
+    }
+
+    return preferences.getString(reasonKey(serverId, network));
+  }
+
+  /// Remembers the working [sni] name for [serverId] in [network] until midnight.
+  static Future<void> rememberSni(
+    SharedPreferences preferences, {
+    required String serverId,
+    required String network,
+    required String sni,
+    DateTime? now,
+  }) async {
+    await preferences.setString(sniKey(serverId, network), sni);
+    await preferences.setInt(sniSeenKey(serverId, network), (now ?? DateTime.now()).millisecondsSinceEpoch);
+  }
+
+  /// Returns today's remembered working SNI for [serverId] in [network], or `null`.
+  static String? rememberedSni(
+    SharedPreferences preferences, {
+    required String serverId,
+    required String network,
+    DateTime? now,
+  }) {
+    final seenAt = preferences.getInt(sniSeenKey(serverId, network));
+    if (seenAt == null ||
+        !DailyBypassPreferences.sameDay(DateTime.fromMillisecondsSinceEpoch(seenAt), now ?? DateTime.now())) {
+      return null;
+    }
+
+    return preferences.getString(sniKey(serverId, network));
+  }
+
   /// Every network the app knows something about, the freshest first.
   ///
   /// [bySubscription]: ids of the servers whose subscription itself asks for
@@ -75,6 +157,8 @@ abstract final class NetworksMemory {
     final failed = <String, Set<String>>{};
     final byServer = <String, Map<String, int>>{};
     final seen = <String, Map<String, DateTime>>{};
+    final reasons = <String, Map<String, String>>{};
+    final snis = <String, Map<String, String>>{};
 
     for (final key in preferences.getKeys()) {
       if (key.startsWith(NetworkFingerprint.kindKey(''))) {
@@ -121,6 +205,30 @@ abstract final class NetworksMemory {
           continue;
         (modes[network] ??= <int>{}).add(mode);
         (byServer[network] ??= {})[server] = mode;
+        continue;
+      }
+      if (key.startsWith('$reasonKeyPrefix.')) {
+        final network = _networkOf(key, reasonKeyPrefix);
+        final server = _serverOf(key, reasonKeyPrefix);
+        final reason = preferences.getString(key);
+        if (network == null || server == null || reason == null || reason.isEmpty) continue;
+        final seenAt = preferences.getInt(reasonSeenKey(server, network));
+        if (seenAt == null || !DailyBypassPreferences.sameDay(DateTime.fromMillisecondsSinceEpoch(seenAt), at)) {
+          continue;
+        }
+        (reasons[network] ??= {})[server] = reason;
+        continue;
+      }
+      if (key.startsWith('$sniKeyPrefix.')) {
+        final network = _networkOf(key, sniKeyPrefix);
+        final server = _serverOf(key, sniKeyPrefix);
+        final sni = preferences.getString(key);
+        if (network == null || server == null || sni == null || sni.isEmpty) continue;
+        final seenAt = preferences.getInt(sniSeenKey(server, network));
+        if (seenAt == null || !DailyBypassPreferences.sameDay(DateTime.fromMillisecondsSinceEpoch(seenAt), at)) {
+          continue;
+        }
+        (snis[network] ??= {})[server] = sni;
       }
     }
 
@@ -135,7 +243,7 @@ abstract final class NetworksMemory {
     }
 
     final networks = <String, RememberedNetwork>{};
-    for (final key in {...kinds.keys, ...direct.keys, ...modes.keys, ...failed.keys}) {
+    for (final key in {...kinds.keys, ...direct.keys, ...modes.keys, ...failed.keys, ...reasons.keys, ...snis.keys}) {
       final known = modes[key]?.toList();
       known?.sort();
       networks[key] = RememberedNetwork(
@@ -150,6 +258,8 @@ abstract final class NetworksMemory {
           for (final entry in (seen[key] ?? const <String, DateTime>{}).entries)
             if (byServer[key]?.containsKey(entry.key) ?? false) entry.key: entry.value,
         },
+        reasonByServer: reasons[key] ?? const {},
+        sniByServer: snis[key] ?? const {},
       );
     }
 
@@ -197,6 +307,10 @@ abstract final class NetworksMemory {
       AntiDpiAuto.subHintKeyPrefix,
       AntiDpiAuto.seenKeyPrefix,
       AntiDpiAuto.failedKeyPrefix,
+      reasonKeyPrefix,
+      reasonSeenKeyPrefix,
+      sniKeyPrefix,
+      sniSeenKeyPrefix,
     ]) {
       if (_networkOf(prefKey, prefix) == key) return true;
     }
@@ -214,7 +328,11 @@ abstract final class NetworksMemory {
       prefKey.startsWith(AntiDpiAuto.directSinceKeyPrefix) ||
       prefKey.startsWith(AntiDpiAuto.subHintKeyPrefix) ||
       prefKey.startsWith(AntiDpiAuto.seenKeyPrefix) ||
-      prefKey.startsWith(AntiDpiAuto.failedKeyPrefix);
+      prefKey.startsWith(AntiDpiAuto.failedKeyPrefix) ||
+      prefKey.startsWith(reasonKeyPrefix) ||
+      prefKey.startsWith(reasonSeenKeyPrefix) ||
+      prefKey.startsWith(sniKeyPrefix) ||
+      prefKey.startsWith(sniSeenKeyPrefix);
 
   /// The network of a key of the memory: the last part of the key is the
   /// network, the rest is the server.

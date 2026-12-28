@@ -32,17 +32,26 @@ void main() {
   });
   _sniPoolTests(links);
 
-  test('numeric extension fields reject truncation, trailing bytes and overflow', () {
+  test('numeric extension fields reject truncation and trailing bytes', () {
     final base = links['off'] as String;
     final bytes = base64Url.decode(base64Url.normalize(base.substring(6)));
     for (final field in [
       [0x40, 0x46, 1, 0x40], // Truncated varint.
       [0x40, 0x46, 2, 0, 1], // A second value in one field.
-      [0x40, 0x46, 2, 0x40, 0x41], // 65 exceeds the 64-frame limit.
     ]) {
       final link = 'tt://?${base64Url.encode([...bytes, ...field])}';
       expect(() => const DeepLinkPayloadDecoder().convert(link), throwsFormatException);
     }
+  });
+
+  test('numeric extension field above the bound is clamped, the key still imports', () {
+    final base = links['off'] as String;
+    final bytes = base64Url.decode(base64Url.normalize(base.substring(6)));
+    final field = [0x40, 0x46, 2, 0x40, 0x41]; // 65 exceeds the 64-frame limit.
+    final link = 'tt://?${base64Url.encode([...bytes, ...field])}';
+    final endpoint = const ConfigurationDecoder().convert(const DeepLinkPayloadDecoder().convert(link)).endpoint;
+    expect(endpoint.hostName, 'vpn.example.org');
+    expect(endpoint.h2PaddingFramesMin, 64);
   });
 }
 

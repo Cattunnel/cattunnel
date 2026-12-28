@@ -17,6 +17,7 @@ import 'package:trusttunnel/feature/security/domain/security_platform.dart';
 import 'package:trusttunnel/feature/security/domain/security_settings.dart';
 import 'package:trusttunnel/feature/security/widgets/marsik_confirm.dart';
 import 'package:trusttunnel/feature/vpn/widgets/vpn_scope.dart';
+import 'package:trusttunnel/widgets/scenes/plate_style.dart';
 import 'package:trusttunnel/widgets/y2k/marsik_image.dart';
 import 'package:trusttunnel/widgets/y2k/y2k_widgets.dart';
 
@@ -520,7 +521,11 @@ class CatPettingButton extends StatelessWidget {
     final y2k = context.isY2k;
 
     return Material(
-      color: y2k ? Y2kColors.navy.withValues(alpha: 0.85) : context.theme.floatingActionButtonTheme.backgroundColor,
+      color: y2k
+          ? Y2kColors.navy.withValues(alpha: 0.85)
+          : context.isPlate
+          ? context.theme.cardTheme.color
+          : context.theme.floatingActionButtonTheme.backgroundColor,
       shape: y2k
           ? y2kCut(14, BorderSide(color: Y2kColors.glow.withValues(alpha: 0.6)))
           : RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),

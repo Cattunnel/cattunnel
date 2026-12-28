@@ -4,6 +4,7 @@ import 'package:trusttunnel/common/error/exception_utils.dart';
 import 'package:trusttunnel/common/extensions/context_extensions.dart';
 import 'package:trusttunnel/common/logging/enum/logging_level.dart';
 import 'package:trusttunnel/common/logging/enum/logging_security_type.dart';
+import 'package:trusttunnel/data/model/active_target.dart';
 import 'package:trusttunnel/data/model/server.dart';
 import 'package:trusttunnel/data/model/vpn_configuration_log_level.dart';
 import 'package:trusttunnel/data/model/vpn_state.dart';
@@ -31,8 +32,25 @@ abstract final class ServerConnectionActions {
   /// only at start. Returns whether it reconnects.
   static bool reconnectIfActive(BuildContext context) {
     final state = VpnScope.vpnControllerOf(context, listen: false).state;
-    final server = ServersScope.controllerOf(context, listen: false).selectedServer;
-    if (state == VpnState.disconnected || server == null) {
+    final serversScope = ServersScope.controllerOf(context, listen: false);
+    if (state == VpnState.disconnected) {
+      return false;
+    }
+
+    final selectedChain = serversScope.selectedChain;
+    if (selectedChain != null) {
+      final target = serversScope.resolveChain(selectedChain);
+      if (target.isReady) {
+        connectChain(context, target).ignore();
+
+        return true;
+      }
+
+      return false;
+    }
+
+    final server = serversScope.selectedServer;
+    if (server == null) {
       return false;
     }
 
@@ -71,6 +89,53 @@ abstract final class ServerConnectionActions {
       await _prepareAndConnect(context, server, clock);
     } finally {
       DoctorTrace.discardConnectionClock(server.id);
+      _connecting = false;
+    }
+  }
+
+  /// Connects a two-hop [ChainTarget].
+  static Future<void> connectChain(
+    BuildContext context,
+    ChainTarget target,
+  ) async {
+    if (_connecting || !target.isReady) {
+      return;
+    }
+
+    _connecting = true;
+    try {
+      final serversController = ServersScope.controllerOf(context, listen: false);
+      final controller = VpnScope.vpnControllerOf(context, listen: false);
+      final excludedRoutes = ExcludedRoutesScope.controllerOf(context, listen: false).excludedRoutes;
+      final loggingController = AppLoggingScope.controllerOf(context, listen: false);
+      if (loggingController.loading) {
+        return;
+      }
+
+      final logLevel = engineLogLevel(loggingController.securityType, loggingController.loggingLevel);
+      final second = target.secondServer!;
+      final routingProfile = RoutingScope.controllerOf(context, listen: false).routingList.firstWhere(
+        (element) => element.id == second.serverData.routingProfileId,
+      );
+
+      serversController.pickChain(target.chain.id);
+      await controller.startChain(
+        target: target,
+        routingProfile: routingProfile,
+        excludedRoutes: excludedRoutes,
+        logLevel: logLevel,
+      );
+    } catch (exception) {
+      if (!context.mounted) {
+        return;
+      }
+
+      final message = ExceptionUtils.toPresentationException(exception: exception).toLocalizedString(context);
+      await showDialog<void>(
+        context: context,
+        builder: (_) => ConnectionErrorDialog(message: message),
+      );
+    } finally {
       _connecting = false;
     }
   }

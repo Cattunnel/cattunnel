@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:io';
 
 import 'package:adguard_logger/adguard_logger.dart';
 import 'package:app_links/app_links.dart';
@@ -15,6 +16,7 @@ import 'package:trusttunnel/data/model/server_data.dart';
 import 'package:trusttunnel/data/repository/deep_link_repository.dart';
 import 'package:trusttunnel/feature/app/app_keys.dart';
 import 'package:trusttunnel/feature/deep_link/controller/deep_link_controller.dart';
+import 'package:trusttunnel/feature/subscriptions/widgets/confirm_subscription_import_dialog.dart';
 
 /// {@template deep_link_scope}
 /// DeepLinkScope widget.
@@ -26,6 +28,7 @@ class DeepLinkScope extends StatefulWidget {
     this.source,
     this.repository,
     this.exchangeCode,
+    this.initialArgs = const [],
   });
 
   /// The widget below this widget in the tree.
@@ -33,6 +36,7 @@ class DeepLinkScope extends StatefulWidget {
   final DeepLinkSource? source;
   final DeepLinkRepository? repository;
   final Future<void> Function(String code, String base)? exchangeCode;
+  final List<String> initialArgs;
 
   @override
   State<DeepLinkScope> createState() => _DeepLinkScopeState();
@@ -60,12 +64,17 @@ class _DeepLinkScopeState extends State<DeepLinkScope> {
   Uri? _lastStreamLink;
   Uri? _initialLink;
   final Set<String> _exchanging = {};
+  bool _confirmOpen = false;
   final ValueNotifier<ServerData?> _serverData = ValueNotifier(null);
 
   @override
   void initState() {
     super.initState();
-    _deepLinkSource = widget.source ?? AppLinksSource(AppLinks());
+    _deepLinkSource =
+        widget.source ??
+        (defaultTargetPlatform == TargetPlatform.android
+            ? AndroidDeepLinkSource()
+            : AppLinksSource(AppLinks(), initialArgs: widget.initialArgs));
     _controller = DeepLinkController(
       repository: widget.repository ?? context.repositoryFactory.deepLinkRepository,
     );
@@ -119,10 +128,7 @@ class _DeepLinkScopeState extends State<DeepLinkScope> {
       }
       if (!mounted) return;
       if (link.scheme == 'content' || link.scheme == 'file') {
-        final raw = await const MethodChannel('cattunnel/issue_file').invokeMethod<String>(
-          'read',
-          link.toString(),
-        );
+        final raw = await _readIssueFile(link);
         final issue = raw == null ? null : await DeviceIssueFile.tryParse(raw);
         if (issue == null) throw const FormatException('Invalid issue file');
         final bases = issue.base
@@ -158,10 +164,41 @@ class _DeepLinkScopeState extends State<DeepLinkScope> {
     }
   }
 
+  static const int _maxIssueFileBytes = 64 * 1024;
+
+  static Future<String?> _readIssueFile(Uri link) async {
+    final isDesktop = defaultTargetPlatform != TargetPlatform.android && defaultTargetPlatform != TargetPlatform.iOS;
+    if (isDesktop && link.scheme == 'file') {
+      final file = File.fromUri(link);
+      if (await file.length() > _maxIssueFileBytes) {
+        throw const FormatException('Issue file is too large');
+      }
+      return file.readAsString();
+    }
+
+    return const MethodChannel('cattunnel/issue_file').invokeMethod<String>(
+      'read',
+      link.toString(),
+    );
+  }
+
   Future<void> _exchangeSubscriptionCode(String code, String base) async {
     final token = '$base\n$code';
-    if (!_exchanging.add(token)) return;
+    if (_confirmOpen || !_exchanging.add(token)) return;
+    _confirmOpen = true;
+    var dialogClosed = false;
     try {
+      final navContext = await _waitForNavigatorContext();
+      if (navContext == null || !mounted || !navContext.mounted) {
+        logger.logInfo('Subscription link confirmation dropped: navigator not ready', additionalTags: ['deep_link']);
+        return;
+      }
+      final confirmed = await confirmSubscriptionImport(navContext, base: base);
+      _confirmOpen = false;
+      dialogClosed = true;
+      if (!confirmed || !mounted) {
+        return;
+      }
       if (widget.exchangeCode case final exchange?) {
         await exchange(code, base);
       } else {
@@ -176,8 +213,27 @@ class _DeepLinkScopeState extends State<DeepLinkScope> {
     } on Object catch (e, st) {
       _linkError(e, st);
     } finally {
+      if (!dialogClosed) _confirmOpen = false;
       _exchanging.remove(token);
     }
+  }
+
+  Future<BuildContext?> _waitForNavigatorContext() async {
+    for (var attempt = 0; attempt <= _maxMessageFrames; attempt++) {
+      if (!mounted) return null;
+      final navContext = appNavigatorKey.currentContext;
+      if (navContext != null && navContext.mounted) {
+        return navContext;
+      }
+      final completer = Completer<void>();
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (!completer.isCompleted) completer.complete();
+      });
+      WidgetsBinding.instance.ensureVisualUpdate();
+      await completer.future;
+    }
+
+    return null;
   }
 
   void _linkError(Object error, StackTrace stack) {

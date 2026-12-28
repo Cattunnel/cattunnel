@@ -4,6 +4,7 @@ import 'package:trusttunnel/common/assets/assets_images.dart';
 import 'package:trusttunnel/common/extensions/context_extensions.dart';
 import 'package:trusttunnel/common/localization/localization.dart';
 import 'package:trusttunnel/widgets/aero/aero_widgets.dart';
+import 'package:trusttunnel/widgets/scenes/plate_style.dart';
 import 'package:trusttunnel/widgets/y2k/marsik_image.dart';
 import 'package:trusttunnel/widgets/y2k/y2k_widgets.dart';
 
@@ -116,8 +117,8 @@ class _Bubble extends StatelessWidget {
 
     return DecoratedBox(
       decoration: BoxDecoration(
-        color: colors.backgroundSystem,
-        borderRadius: BorderRadius.circular(22),
+        color: context.isPlate ? Theme.of(context).canvasColor : colors.backgroundSystem,
+        borderRadius: BorderRadius.circular(context.isPlate ? 14 : 22),
         border: Border.all(color: colors.accent.withValues(alpha: 0.35)),
       ),
       child: content,
@@ -158,7 +159,7 @@ class _Chip extends StatelessWidget {
     if (aero) return AeroGlass(radius: 18, padding: padding, onTap: open, child: label);
 
     return Material(
-      color: context.colors.backgroundSystem,
+      color: context.isPlate ? Theme.of(context).canvasColor : context.colors.backgroundSystem,
       shape: StadiumBorder(side: BorderSide(color: context.colors.accent.withValues(alpha: 0.35))),
       child: InkWell(
         customBorder: const StadiumBorder(),

@@ -7,6 +7,7 @@ import 'package:trusttunnel/common/assets/asset_icons.dart';
 import 'package:trusttunnel/common/assets/assets_images.dart';
 import 'package:trusttunnel/common/extensions/context_extensions.dart';
 import 'package:trusttunnel/common/localization/localization.dart';
+import 'package:trusttunnel/data/domain/post_quantum_preferences.dart';
 import 'package:trusttunnel/feature/app/controller/window_close_preferences.dart';
 import 'package:trusttunnel/feature/server/servers/domain/server_connection_actions.dart';
 import 'package:trusttunnel/feature/server/servers/widget/scope/servers_scope.dart';
@@ -42,11 +43,15 @@ class _LaunchAndConnectionScreenState extends State<LaunchAndConnectionScreen> {
   late bool _isKillSwitchEnabled;
   late bool _isKillSwitchLoading;
   late bool _isServersListEmpty;
+  bool _isChainSelected = false;
   bool _isRuServicesBypassEnabled = true;
   bool _isConnectionNotificationsEnabled = true;
   late bool _isAutoFailoverEnabled = AutoFailoverPreferences.enabled(context.dependencyFactory.sharedPreferences);
+  late bool _isPostQuantumEnabled = PostQuantumPreferences.enabled(context.dependencyFactory.sharedPreferences);
   Timer? _bypassExpiry;
   late final TextEditingController _mtuTextController;
+  final FocusNode _mtuFocusNode = FocusNode();
+  int? _mtuBeforeEdit;
   late final TextEditingController _testTimeoutTextController;
 
   @override
@@ -55,6 +60,7 @@ class _LaunchAndConnectionScreenState extends State<LaunchAndConnectionScreen> {
     _scheduleBypassExpiry();
     final initialMtu = LaunchAndConnectionScope.controllerOf(context, listen: false).mtuValue;
     _mtuTextController = TextEditingController(text: initialMtu.toString());
+    _mtuFocusNode.addListener(_onMtuFocusChanged);
 
     _testTimeoutTextController = TextEditingController();
     context.repositoryFactory.serverTestTimeoutRepository.getValueSeconds().then((value) {
@@ -88,15 +94,25 @@ class _LaunchAndConnectionScreenState extends State<LaunchAndConnectionScreen> {
     _isAutoConnectOnLaunchLoading = _controller.isAutoConnectOnLaunchLoading;
     _isKillSwitchEnabled = _controller.isKillSwitchEnabled;
     _isKillSwitchLoading = _controller.isKillSwitchLoading;
+    // The saved value arrives after initState; never overwrite what is being typed.
+    final savedMtu = _controller.mtuValue.toString();
+    if (!_controller.isMtuLoading && !_mtuFocusNode.hasFocus && _mtuTextController.text != savedMtu) {
+      _mtuTextController.text = savedMtu;
+    }
     _isServersListEmpty = ServersScope.controllerOf(
       context,
       aspect: ServersScopeAspect.servers,
     ).servers.isEmpty;
+    _isChainSelected = ServersScope.controllerOf(
+      context,
+      aspect: ServersScopeAspect.selectedServer,
+    ).selectedChain != null;
   }
 
   @override
   void dispose() {
     _bypassExpiry?.cancel();
+    _mtuFocusNode.dispose();
     _mtuTextController.dispose();
     _testTimeoutTextController.dispose();
     super.dispose();
@@ -178,10 +194,11 @@ class _LaunchAndConnectionScreenState extends State<LaunchAndConnectionScreen> {
             onChanged: _isAutoConnectOnLaunchLoading ? null : _setAutoConnectOnAppLaunch,
           ),
           CustomSwitchTile(
+            key: const ValueKey('settings-killswitch-tile'),
             title: context.ln.killSwitch,
-            subtitle: context.ln.killSwitchDescription,
-            value: _isKillSwitchEnabled,
-            onChanged: _isKillSwitchLoading ? null : _setKillSwitchEnabled,
+            subtitle: _isChainSelected ? context.ln.chainKillSwitchSettingsNote : context.ln.killSwitchDescription,
+            value: _isChainSelected || _isKillSwitchEnabled,
+            onChanged: (_isKillSwitchLoading || _isChainSelected) ? null : _setKillSwitchEnabled,
           ),
           CustomSwitchTile(
             title: context.ln.automaticBypass,
@@ -237,6 +254,7 @@ class _LaunchAndConnectionScreenState extends State<LaunchAndConnectionScreen> {
             padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
             child: CustomTextField(
               controller: _mtuTextController,
+              focusNode: _mtuFocusNode,
               label: context.ln.mtuLabel,
               helper: context.ln.mtuHelper(mtuMinValue, mtuMaxValue),
               hint: '1500',
@@ -262,6 +280,23 @@ class _LaunchAndConnectionScreenState extends State<LaunchAndConnectionScreen> {
               ],
               onChanged: _onTestTimeoutChanged,
             ),
+          ),
+          const Divider(),
+          ExpansionTile(
+            title: Text(
+              context.ln.serverSectionExpert,
+              style: context.textTheme.bodyLarge?.copyWith(
+                fontWeight: FontWeight.w700,
+              ),
+            ),
+            children: [
+              CustomSwitchTile(
+                title: context.ln.postQuantumTls,
+                subtitle: context.ln.postQuantumTlsDescription,
+                value: _isPostQuantumEnabled,
+                onChanged: _setPostQuantumEnabled,
+              ),
+            ],
           ),
         ],
       ),
@@ -316,14 +351,48 @@ class _LaunchAndConnectionScreenState extends State<LaunchAndConnectionScreen> {
     }
   }
 
-  void _onMtuChanged(String value) {
+  int? _parseMtu(String value) {
     final mtu = int.tryParse(value);
 
-    if (mtu == null || mtu < mtuMinValue || mtu > mtuMaxValue) {
+    return mtu == null || mtu < mtuMinValue || mtu > mtuMaxValue ? null : mtu;
+  }
+
+  void _onMtuChanged(String value) {
+    final mtu = _parseMtu(value);
+
+    if (mtu != null) {
+      _controller.setMtuValue(mtu);
+    }
+  }
+
+  void _onMtuFocusChanged() {
+    if (_mtuFocusNode.hasFocus) {
+      _mtuBeforeEdit ??= _controller.mtuValue;
+    } else {
+      _finishMtuEdit();
+    }
+  }
+
+  /// The engine reads the MTU only at start, so a finished edit reconnects.
+  void _finishMtuEdit() {
+    final before = _mtuBeforeEdit;
+    if (before == null || !mounted) {
+      return;
+    }
+    _mtuBeforeEdit = null;
+
+    final mtu = _parseMtu(_mtuTextController.text);
+    if (mtu == null) {
+      // "9000" passes through a valid "900", which is already saved by now.
+      _controller.setMtuValue(before);
+      _mtuTextController.text = before.toString();
+
       return;
     }
 
-    _controller.setMtuValue(mtu);
+    if (mtu != before && ServerConnectionActions.reconnectIfActive(context)) {
+      context.showInfoSnackBar(message: context.ln.settingsAppliedReconnecting);
+    }
   }
 
   void _onTestTimeoutChanged(String value) {
@@ -339,5 +408,13 @@ class _LaunchAndConnectionScreenState extends State<LaunchAndConnectionScreen> {
   Future<void> _setAutoFailoverEnabled(bool value) async {
     setState(() => _isAutoFailoverEnabled = value);
     await AutoFailoverPreferences.setEnabled(context.dependencyFactory.sharedPreferences, value);
+  }
+
+  Future<void> _setPostQuantumEnabled(bool value) async {
+    setState(() => _isPostQuantumEnabled = value);
+    await PostQuantumPreferences.setEnabled(context.dependencyFactory.sharedPreferences, value);
+    if (mounted && ServerConnectionActions.reconnectIfActive(context)) {
+      context.showInfoSnackBar(message: context.ln.settingsAppliedReconnecting);
+    }
   }
 }

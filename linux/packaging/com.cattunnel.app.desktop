@@ -9,6 +9,7 @@ Icon=com.cattunnel.app
 Terminal=false
 Categories=Network;
 Keywords=VPN;TrustTunnel;
-# tt:// links (servers shared as links / QR) open in CatTunnel.
-MimeType=x-scheme-handler/tt;
+# tt:// links (servers shared as links / QR) and cattunnel:// links (bot one-time
+# codes, shared subscriptions) open in CatTunnel.
+MimeType=x-scheme-handler/tt;x-scheme-handler/cattunnel;
 StartupWMClass=cattunnel

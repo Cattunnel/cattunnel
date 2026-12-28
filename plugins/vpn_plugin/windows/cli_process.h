@@ -40,16 +40,32 @@ public:
 
     using StateCallback = std::function<void(State)>;
 
+    /** Why the server couldn't be reached, from `[failure=...]`. */
+    using FailureCallback = std::function<void(std::string)>;
+
     /** The engine's verdict about the last session to the endpoint. */
     using DiagnosticCallback = std::function<void(std::string)>;
 
+    /** Where the server or home (P2P) was reached, "IP:port". */
+    using AddressCallback = std::function<void(std::string)>;
+
+    /** Called from the reader thread once the process has exited. */
+    using ExitCallback = std::function<void()>;
+
+    struct Callbacks {
+        StateCallback on_state;
+        FailureCallback on_failure;
+        DiagnosticCallback on_diagnostic;
+        AddressCallback on_address;
+        AddressCallback on_p2p_address;
+        ExitCallback on_exit;
+    };
+
     /**
-     * @param log_path  Where the CLI output goes (rotated at kMaxLogBytes).
-     * @param on_state  Called from the reader thread on every state line and
-     *                  with kDisconnected once the process has exited.
-     * @param on_diagnostic  Called from the reader thread on every NETDIAG line.
+     * @param log_path   Where the CLI output goes (rotated at kMaxLogBytes).
+     * @param callbacks  Invoked from the reader thread as lines arrive and on exit.
      */
-    CliProcess(std::filesystem::path log_path, StateCallback on_state, DiagnosticCallback on_diagnostic = {});
+    CliProcess(std::filesystem::path log_path, Callbacks callbacks);
     ~CliProcess();
 
     CliProcess(const CliProcess&) = delete;
@@ -74,6 +90,9 @@ public:
 
     void ClearLogs();
 
+    /** Active loopback SOCKS5 app proxy reported by the CLI, if any. */
+    std::optional<cli_output::AppProxy> GetAppProxyInfo() const;
+
 private:
     static constexpr uintmax_t kMaxLogBytes = 4 * 1024 * 1024;
 
@@ -83,8 +102,7 @@ private:
     void JoinReader();
 
     std::filesystem::path m_log_path;
-    StateCallback m_on_state;
-    DiagnosticCallback m_on_diagnostic;
+    Callbacks m_callbacks;
 
     std::mutex m_mutex;  // guards the handles below
     HANDLE m_job = nullptr;
@@ -94,6 +112,9 @@ private:
 
     std::mutex m_log_mutex;  // guards m_log
     std::ofstream m_log;
+
+    mutable std::mutex m_app_proxy_mutex;
+    std::optional<cli_output::AppProxy> m_app_proxy;
 };
 
 }  // namespace vpn_plugin
